@@ -32,6 +32,14 @@ export interface BrokerOrder {
   stopPrice: number | null;
 }
 
+export interface NewsItem {
+  createdAt: string;
+  symbols: string[];
+  headline: string;
+  summary: string;
+  source: string;
+}
+
 export interface Bar {
   date: string; // YYYY-MM-DD, New York trading day
   high: number;
@@ -74,6 +82,8 @@ export interface Broker {
   getLatestPrices(symbols: string[]): Promise<Record<string, number>>;
   /** Completed daily bars only, oldest first. */
   getDailyBars(symbols: string[], days: number): Promise<Record<string, Bar[]>>;
+  /** Headlines on any of `symbols` published since `since`, newest first. */
+  getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]>;
 }
 
 export interface ProposedOrder {

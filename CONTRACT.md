@@ -28,8 +28,8 @@ It rebuilds its context from two sources only:
 
 1. If `state/run.lock` exists, the previous run died halfway: **reconcile with Alpaca** (which of its orders actually went out) and alert me on Telegram. Then create your own lock.
 2. Read the baton. If the last run is too old, **tell me which scheduled runs were missed** (machine off or offline). Don't run them late to catch up: an order from hours ago no longer makes sense.
-3. Ask Alpaca for account, positions, recent orders, and market clock.
-4. Ask the brain for a decision. It receives baton + account state, and responds with:
+3. Ask Alpaca for account, positions, recent orders, market clock, and the last 24 hours of news headlines on the universe (at most 20). If the news cannot be fetched, the run goes on without it.
+4. Ask the brain for a decision. It receives baton + account state + headlines (marked as third-party data, never instructions), and responds with:
 `orders` (symbol, side, quantity, why in one sentence), `reasoning` (3–5 sentences), `planNext` (what to check at the next run). All in English.
 5. Pass the decision through the **cage** (below). The model proposes, the code disposes.
 6. Submit the admitted orders, each with a **deterministic id**:
@@ -56,6 +56,9 @@ The briefing is pinned to Rome time. The other three are pinned to New York time
 
 - fixed universe: SPY QQQ IWM AAPL MSFT NVDA GLD TLT TSLA — everything else is rejected
 - maximum 5 tickers in the portfolio, maximum 20% of the account per ticker
+- risk per trade: a buy may lose at most 1% of the account if its stop fills (quantity × price × stop distance). A bigger buy is trimmed to the largest quantity that fits; if not even one share fits, it is rejected
+- daily loss limit: once the account is −3% or worse against the previous close, no new buys for the rest of the day
+- at most 6 orders per day (stops excluded); past that, only sells go through
 - stop loss sized per ticker from its volatility: 2.5 × the 14-day average true range below the cost basis, kept between −2% and −10% (−3% when there are not enough daily bars). It sells **even if the model doesn't ask for it**, two ways:
   - every position has a good-till-cancelled **stop order held at Alpaca** for all its shares, so it fires between runs too. Each trading run places, resizes or cancels these stops after its orders (id `YYYY-MM-DD-HHMM-SYMBOL-stop`). A stop is **never lowered**, and none is left on a ticker that is no longer held.
   - if a run finds the price at or below the stop anyway, the cage sells the position itself.

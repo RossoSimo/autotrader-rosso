@@ -1,4 +1,4 @@
-import { DATA_BASE_URL, PAPER_BASE_URL } from "../config";
+import { DATA_BASE_URL, NEWS_BASE_URL, PAPER_BASE_URL } from "../config";
 import { zonedNow } from "../slots";
 import {
   DuplicateOrderError,
@@ -7,6 +7,7 @@ import {
   type Broker,
   type BrokerOrder,
   type Clock,
+  type NewsItem,
   type OrderRequest,
   type Position,
 } from "../types";
@@ -175,6 +176,24 @@ export class AlpacaBroker implements Broker {
     } while (page);
     for (const bars of Object.values(out)) bars.sort((a, b) => (a.date < b.date ? -1 : 1));
     return out;
+  }
+
+  async getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]> {
+    const q = new URLSearchParams({
+      symbols: symbols.join(","),
+      start: since.toISOString(),
+      sort: "desc",
+      limit: String(Math.min(limit, 50)), // the API's page maximum
+      include_content: "false",
+    });
+    const body = await this.get(`/news?${q}`, NEWS_BASE_URL);
+    return (body?.news ?? []).map((n: any) => ({
+      createdAt: n.created_at,
+      symbols: n.symbols ?? [],
+      headline: String(n.headline ?? ""),
+      summary: String(n.summary ?? ""),
+      source: String(n.source ?? ""),
+    }));
   }
 }
 

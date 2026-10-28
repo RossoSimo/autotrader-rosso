@@ -2,10 +2,17 @@ import { join } from "node:path";
 
 export const PAPER_BASE_URL = "https://paper-api.alpaca.markets/v2";
 export const DATA_BASE_URL = "https://data.alpaca.markets/v2";
+export const NEWS_BASE_URL = "https://data.alpaca.markets/v1beta1";
 
 export const UNIVERSE = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "GLD", "TLT", "TSLA"] as const;
 export const MAX_TICKERS = 5;
 export const MAX_WEIGHT = 0.2;
+/** A buy may lose at most this share of equity if its stop fills; bigger buys are trimmed. */
+export const MAX_RISK_PER_TRADE = 0.01;
+/** Once the day's P&L (equity vs last close) is at or below minus this, no new buys until tomorrow. */
+export const MAX_DAILY_LOSS = 0.03;
+/** Orders (stops excluded) one calendar day may carry; past it only sells go through. */
+export const MAX_TRADES_PER_DAY = 6;
 /**
  * Stop loss, sized per ticker from its volatility: entry price minus STOP_ATR_MULT times the
  * average true range of the last STOP_ATR_DAYS daily bars, kept between STOP_MIN and STOP_MAX
@@ -16,6 +23,9 @@ export const STOP_ATR_MULT = 2.5;
 export const STOP_MIN = 0.02;
 export const STOP_MAX = 0.1;
 export const STOP_FALLBACK = 0.03;
+/** Headlines on the universe given to the brain: the last NEWS_HOURS, newest first, at most NEWS_MAX_ITEMS. */
+export const NEWS_HOURS = 24;
+export const NEWS_MAX_ITEMS = 20;
 
 export type SlotName = "briefing" | "opening" | "mid-session" | "closing";
 /**

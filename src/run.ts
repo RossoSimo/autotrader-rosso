@@ -1,6 +1,6 @@
 import { readBaton, writeBaton } from "./baton";
 import { applyCage } from "./cage";
-import { STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
+import { NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
 import { acquireLock, reconcile, releaseLock, updateLock, type LockData } from "./lock";
 import type { Logger } from "./log";
 import { protectPositions, releaseStops } from "./protect";
@@ -20,6 +20,7 @@ import {
   type BrokerOrder,
   type Clock,
   type Decision,
+  type NewsItem,
   type Notifier,
   type Position,
   type Slot,
@@ -136,13 +137,20 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance`);
   }
+  let news: NewsItem[] | null = null;
+  try {
+    news = await broker.getNews([...UNIVERSE], new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
+    log.info(`${news.length} headline(s) in the last ${NEWS_HOURS}h`);
+  } catch (e) {
+    log.warn(`could not fetch news (${errMsg(e)}); the brain decides without headlines`);
+  }
   const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
   const stopPlans = planStops(positions, openOrders, distances);
 
   // Step 4: the brain.
   let decision: Decision;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
   } catch (e) {
     await alert([`Brain error: ${errMsg(e)}. Proceeding with no proposed orders; cage rules (stop loss) still apply.`]);
@@ -156,7 +164,8 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   // Step 5: the cage.
   const stopPrices = Object.fromEntries(stopPlans.map((p) => [p.symbol, p.stopPrice]));
   const cage = applyCage({
-    proposed: decision.orders, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices, stops: stopPrices,
+    proposed: decision.orders, runId, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices,
+    stops: stopPrices, distances: Object.fromEntries(Object.entries(distances).map(([sym, x]) => [sym, x.distance])),
   });
   const rejected = cage.rejected.map((r) => ({ symbol: r.order.symbol, side: r.order.side, qty: r.order.qty, reason: r.reason }));
   for (const r of rejected) log.warn(`REJECTED ${r.side} ${r.qty} ${r.symbol}: ${r.reason}`);

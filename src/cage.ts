@@ -1,9 +1,13 @@
-import { MAX_TICKERS, MAX_WEIGHT, UNIVERSE, type SlotName } from "./config";
+import {
+  MAX_DAILY_LOSS, MAX_RISK_PER_TRADE, MAX_TICKERS, MAX_TRADES_PER_DAY, MAX_WEIGHT, STOP_FALLBACK, UNIVERSE, type SlotName,
+} from "./config";
 import { isWorkingStop } from "./stops";
 import type { Account, BrokerOrder, Position, ProposedOrder } from "./types";
 
 export interface CageInput {
   proposed: ProposedOrder[];
+  /** `YYYY-MM-DD-HHMM`: its date is the day the trade count is kept for. */
+  runId: string;
   slotName: SlotName;
   marketOpen: boolean;
   account: Account;
@@ -12,6 +16,8 @@ export interface CageInput {
   prices: Record<string, number>;
   /** The stop price each held ticker should have (see planStops). */
   stops: Record<string, number>;
+  /** Stop distance below entry a new buy of each ticker would get (fraction, see stopDistance). */
+  distances: Record<string, number>;
 }
 
 export interface AdmittedOrder extends ProposedOrder {
@@ -70,6 +76,20 @@ export function applyCage(input: CageInput): CageResult {
   }
 
   admitted.push(...forcedSells);
+
+  const dayPnl = account.lastEquity > 0 ? account.equity / account.lastEquity - 1 : 0;
+  const buysHalted = dayPnl <= -MAX_DAILY_LOSS;
+  // Orders this run already sent (a relaunch) are not counted again: they are being resubmitted under the same id.
+  const today = input.runId.slice(0, 10);
+  const tradedToday = input.recentOrders.filter(
+    (o) =>
+      o.clientOrderId.startsWith(`${today}-`) &&
+      !o.clientOrderId.startsWith(`${input.runId}-`) &&
+      !isWorkingStop(o) &&
+      !o.clientOrderId.endsWith("-stop") &&
+      (o.filledQty > 0 || !TERMINAL.has(o.status)),
+  ).length;
+
   const stopped = new Set(forcedSells.map((o) => o.symbol));
 
   // Sells first, so a ticker being closed frees its slot before buys are counted.
@@ -78,7 +98,7 @@ export function applyCage(input: CageInput): CageResult {
     account.cash -
     open.filter((o) => o.side === "buy").reduce((s, o) => s + (o.qty - o.filledQty) * (priceOf(o.symbol) ?? 0), 0);
 
-  for (const o of ordered) {
+  for (let o of ordered) {
     if (!(UNIVERSE as readonly string[]).includes(o.symbol)) {
       reject(o, `${o.symbol} is not in the allowed universe`);
       continue;
@@ -109,10 +129,34 @@ export function applyCage(input: CageInput): CageResult {
       continue;
     }
 
+    // Sells always go through these two: they only reduce risk.
+    if (buysHalted) {
+      reject(o, `daily loss limit: the account is ${pct(dayPnl)} today (limit -${pct(MAX_DAILY_LOSS)}), no new buys until tomorrow`);
+      continue;
+    }
+    if (tradedToday + admitted.length >= MAX_TRADES_PER_DAY) {
+      reject(o, `trade limit: already ${tradedToday + admitted.length} orders today (max ${MAX_TRADES_PER_DAY})`);
+      continue;
+    }
+
     const price = priceOf(o.symbol);
     if (!price || price <= 0) {
       reject(o, `no price available for ${o.symbol}`);
       continue;
+    }
+    const distance = input.distances[o.symbol] ?? STOP_FALLBACK;
+    const maxQty = Math.floor((MAX_RISK_PER_TRADE * account.equity) / (price * distance));
+    if (maxQty < 1) {
+      reject(o, `risk per trade: one ${o.symbol} share would lose more than ${pct(MAX_RISK_PER_TRADE)} of the account at its stop`);
+      continue;
+    }
+    if (o.qty > maxQty) {
+      o = {
+        ...o,
+        qty: maxQty,
+        why: `${o.why} (trimmed by the cage from ${o.qty} to ${maxQty} shares: at its stop ${pct(distance)} below entry, ` +
+          `a buy may lose at most ${pct(MAX_RISK_PER_TRADE)} of the account)`,
+      };
     }
     const cost = o.qty * price;
     if (cost > cashLeft) {
