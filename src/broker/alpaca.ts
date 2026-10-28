@@ -1,7 +1,9 @@
 import { DATA_BASE_URL, PAPER_BASE_URL } from "../config";
+import { zonedNow } from "../slots";
 import {
   DuplicateOrderError,
   type Account,
+  type Bar,
   type Broker,
   type BrokerOrder,
   type Clock,
@@ -10,6 +12,9 @@ import {
 } from "../types";
 
 const TIMEOUT_MS = 15_000;
+/** How long a cancel may take to become final before the run gives up on it. */
+const CANCEL_WAIT_MS = 15_000;
+const FINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced", "done_for_day", "stopped", "suspended"]);
 
 export class AlpacaBroker implements Broker {
   constructor(private keyId: string, private secretKey: string) {
@@ -74,6 +79,11 @@ export class AlpacaBroker implements Broker {
     return os.map(toOrder);
   }
 
+  async getOpenOrders(): Promise<BrokerOrder[]> {
+    const os: any[] = await this.get(`/orders?${new URLSearchParams({ status: "open", limit: "500" })}`);
+    return os.map(toOrder);
+  }
+
   async getClock(): Promise<Clock> {
     const c = await this.get("/clock");
     return { isOpen: !!c.is_open, timestamp: c.timestamp, nextOpen: c.next_open, nextClose: c.next_close };
@@ -94,16 +104,35 @@ export class AlpacaBroker implements Broker {
         symbol: req.symbol,
         qty: String(req.qty),
         side: req.side,
-        type: "market",
-        time_in_force: "day",
         client_order_id: req.clientOrderId,
+        ...(req.stopPrice === undefined
+          ? { type: "market", time_in_force: "day" }
+          : { type: "stop", time_in_force: "gtc", stop_price: req.stopPrice.toFixed(2) }),
       }),
     });
-    if (r.status === 422 && /client_order_id/i.test(brief(r.body))) {
-      throw new DuplicateOrderError(`Alpaca already has an order with id ${req.clientOrderId}`);
+    return accepted(r, req.clientOrderId);
+  }
+
+  async replaceStop(order: BrokerOrder, change: { qty: number; stopPrice: number; clientOrderId: string }): Promise<BrokerOrder> {
+    const r = await this.call(PAPER_BASE_URL, `/orders/${order.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ qty: String(change.qty), stop_price: change.stopPrice.toFixed(2), client_order_id: change.clientOrderId }),
+    });
+    return accepted(r, change.clientOrderId);
+  }
+
+  async cancelOrder(order: BrokerOrder): Promise<BrokerOrder> {
+    const r = await this.call(PAPER_BASE_URL, `/orders/${order.id}`, { method: "DELETE" });
+    // 422 means it can no longer be cancelled (it filled meanwhile): the poll below says so.
+    if (r.status >= 400 && r.status !== 422) throw new Error(`Alpaca could not cancel ${order.clientOrderId}: HTTP ${r.status} ${brief(r.body)}`);
+    // Cancelling is asynchronous: the shares stay held until Alpaca reports a final status.
+    const deadline = Date.now() + CANCEL_WAIT_MS;
+    for (;;) {
+      const now = toOrder(await this.get(`/orders/${order.id}`));
+      if (FINAL.has(now.status)) return now;
+      if (Date.now() > deadline) throw new Error(`Alpaca cancel of ${order.clientOrderId} still ${now.status} after ${CANCEL_WAIT_MS / 1000}s`);
+      await Bun.sleep(500);
     }
-    if (r.status >= 400) throw new Error(`Alpaca rejected ${req.clientOrderId}: HTTP ${r.status} ${brief(r.body)}`);
-    return toOrder(r.body);
   }
 
   async getLatestPrices(symbols: string[]): Promise<Record<string, number>> {
@@ -114,6 +143,47 @@ export class AlpacaBroker implements Broker {
     for (const [sym, t] of Object.entries<any>(body?.trades ?? {})) out[sym] = +t.p;
     return out;
   }
+
+  async getDailyBars(symbols: string[], days: number): Promise<Record<string, Bar[]>> {
+    if (!symbols.length) return {};
+    const now = new Date();
+    // Twice the trading days in calendar days covers weekends and holidays. The consolidated (SIP)
+    // feed is free when the request ends at least 15 minutes ago.
+    const params = {
+      symbols: symbols.join(","),
+      timeframe: "1Day",
+      start: new Date(now.getTime() - (days * 2 + 10) * 86400_000).toISOString(),
+      end: new Date(now.getTime() - 20 * 60_000).toISOString(),
+      feed: "sip",
+      adjustment: "split",
+      limit: "10000",
+    };
+    const today = zonedNow(now, "America/New_York").date;
+    const out: Record<string, Bar[]> = {};
+    let page: string | undefined;
+    do {
+      const q = new URLSearchParams(page ? { ...params, page_token: page } : params);
+      const body = await this.get(`/stocks/bars?${q}`, DATA_BASE_URL);
+      for (const [sym, bars] of Object.entries<any[]>(body?.bars ?? {})) {
+        for (const b of bars) {
+          const date = String(b.t).slice(0, 10);
+          // Today's bar is still forming: its range would understate the day.
+          if (date < today) (out[sym] ??= []).push({ date, high: +b.h, low: +b.l, close: +b.c });
+        }
+      }
+      page = body?.next_page_token ?? undefined;
+    } while (page);
+    for (const bars of Object.values(out)) bars.sort((a, b) => (a.date < b.date ? -1 : 1));
+    return out;
+  }
+}
+
+function accepted(r: { status: number; body: any }, clientOrderId: string): BrokerOrder {
+  if (r.status === 422 && /client_order_id/i.test(brief(r.body))) {
+    throw new DuplicateOrderError(`Alpaca already has an order with id ${clientOrderId}`);
+  }
+  if (r.status >= 400) throw new Error(`Alpaca rejected ${clientOrderId}: HTTP ${r.status} ${brief(r.body)}`);
+  return toOrder(r.body);
 }
 
 function toOrder(o: any): BrokerOrder {
@@ -127,6 +197,8 @@ function toOrder(o: any): BrokerOrder {
     filledAvgPrice: o.filled_avg_price == null ? null : +o.filled_avg_price,
     status: o.status,
     submittedAt: o.submitted_at,
+    type: o.type ?? o.order_type ?? "market",
+    stopPrice: o.stop_price == null ? null : +o.stop_price,
   };
 }
 

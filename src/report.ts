@@ -1,10 +1,11 @@
 import { romeFireTime } from "./slots";
-import type { Account, BatonOrder, Slot } from "./types";
+import type { Account, BatonOrder, BatonStop, Slot } from "./types";
 
 export interface RunOutcome {
   slot: Slot;
   submitted: BatonOrder[];
   rejected: { symbol: string; side: string; qty: number; reason: string }[];
+  stops: BatonStop[];
   reasoning: string;
   account: Account | null;
   next: Slot;
@@ -32,6 +33,10 @@ export function formatReport(o: RunOutcome): string {
   if (o.rejected.length) {
     lines.push("Rejected:");
     for (const r of o.rejected) lines.push(`• ${r.side.toUpperCase()} ${r.qty} ${r.symbol}: ${r.reason}`);
+  }
+  if (o.stops.length) {
+    lines.push("Stops at Alpaca:");
+    for (const s of o.stops) lines.push(`• ${s.symbol} ${s.qty} at ${usd(s.stopPrice)}: ${s.outcome}`);
   }
   lines.push(`Rationale: ${firstSentences(o.reasoning, 2)}`);
   if (o.account) {

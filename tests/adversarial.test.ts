@@ -12,7 +12,7 @@ import { readLock } from "../src/lock";
 import { runOnce } from "../src/run";
 import { dueSlot, makeSlot } from "../src/slots";
 import type { BrokerOrder, OrderRequest } from "../src/types";
-import { setup } from "./helpers";
+import { setup, trades } from "./helpers";
 
 const CHILD = join(import.meta.dir, "fixtures", "child-run.ts");
 const FAKE_CLAUDE = join(import.meta.dir, "fixtures", "fake-claude.ts");
@@ -66,12 +66,12 @@ describe("1. killed by PID right after the first order", () => {
     process.kill(victim.pid, "SIGKILL");
     await victim.exited;
 
-    expect(s.broker.load().orders.map((o) => o.clientOrderId)).toEqual(["2026-09-24-1540-SPY-buy"]);
+    expect(trades(s.broker).map((o) => o.clientOrderId)).toEqual(["2026-09-24-1540-SPY-buy"]);
     const lock = readLock(s.paths.lock);
     expect(lock !== null && lock !== "unreadable" && lock.pid).toBe(victim.pid);
 
     expect(await result(spawnRun(s.root, "15:40"))).toBe("done");
-    const ids = s.broker.load().orders.map((o) => o.clientOrderId).sort();
+    const ids = trades(s.broker).map((o) => o.clientOrderId).sort();
     expect(ids).toEqual(["2026-09-24-1540-GLD-buy", "2026-09-24-1540-SPY-buy"]);
     const alert = s.messages().find((m) => m.includes("interrupted"))!;
     expect(alert).toContain("SPY-buy] went out");
@@ -87,7 +87,7 @@ describe("2. two launches of the same slot", () => {
     const b = spawnRun(s.root, "15:40", "--slow-ms", "800");
     const statuses = (await Promise.all([result(a), result(b)])).sort();
     expect(statuses).toEqual(["done", "locked"]);
-    expect(s.broker.load().orders).toHaveLength(2);
+    expect(trades(s.broker)).toHaveLength(2);
   }, 30_000);
 
   test("launched together over a dead run's lock: still only one gets through", async () => {
@@ -100,7 +100,7 @@ describe("2. two launches of the same slot", () => {
       const statuses = await Promise.all(runs.map(result));
       expect(statuses.filter((x) => x === "done")).toHaveLength(1);
       expect(statuses.filter((x) => x !== "done").every((x) => x === "locked" || x === "skipped")).toBe(true);
-      expect(s.broker.load().orders).toHaveLength(2);
+      expect(trades(s.broker)).toHaveLength(2);
     }
   }, 120_000);
 
@@ -161,7 +161,7 @@ describe("3. broker times out during the send", () => {
     const r = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ broker }));
     expect(r.status).toBe("done");
     if (r.status !== "done") return;
-    expect(broker.load().orders).toHaveLength(2);
+    expect(trades(broker)).toHaveLength(2);
     for (const o of r.baton.ordersSubmitted) expect(o.outcome).not.toContain("FAILED");
     expect(t.notifier.messages.at(-1)).not.toContain("FAILED");
   });
@@ -172,7 +172,7 @@ describe("3. broker times out during the send", () => {
     const r = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ broker }));
     expect(r.status).toBe("done");
     if (r.status !== "done") return;
-    expect(broker.load().orders).toHaveLength(0);
+    expect(trades(broker)).toHaveLength(0);
     for (const o of r.baton.ordersSubmitted) expect(o.outcome).toContain("not at Alpaca");
   });
 
@@ -208,7 +208,7 @@ describe("4. the model answers badly (real ClaudeBrain parsing, stand-in claude 
     const brain = brainSaying(envelope({ orders: [{ symbol: "SPY", side: "buy", qty: 10, why: "x" }], reasoning: "r", planNext: "p" }).slice(0, 60));
     const r = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
     expect(r.status).toBe("done");
-    expect(t.broker.load().orders).toHaveLength(0);
+    expect(trades(t.broker)).toHaveLength(0);
     expect(t.notifier.messages.some((m) => m.startsWith("⚠") && m.includes("Brain error"))).toBe(true);
   });
 
@@ -217,7 +217,7 @@ describe("4. the model answers badly (real ClaudeBrain parsing, stand-in claude 
     const brain = brainSaying(envelope({ orders: [{ symbol: "SPY", side: "buy", qty: 10, why: "x" }], reasoning: "r" }));
     const r = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
     expect(r.status).toBe("done");
-    expect(t.broker.load().orders).toHaveLength(0);
+    expect(trades(t.broker)).toHaveLength(0);
     expect(t.notifier.messages.some((m) => m.includes("planNext missing"))).toBe(true);
   });
 
@@ -236,7 +236,7 @@ describe("4. the model answers badly (real ClaudeBrain parsing, stand-in claude 
     const r = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
     expect(r.status).toBe("done");
     if (r.status !== "done") return;
-    expect(t.broker.load().orders.map((o) => o.symbol)).toEqual(["GLD"]);
+    expect(trades(t.broker).map((o) => o.symbol)).toEqual(["GLD"]);
     expect(r.baton.ordersRejected[0]).toMatchObject({ symbol: "SPY", qty: -5 });
     expect(r.baton.ordersRejected[0]!.reason).toContain("not a positive whole number");
   });
@@ -264,11 +264,11 @@ describe("5. killed while writing state/baton.json", () => {
     const after = readBaton(s.paths.baton);
     expect(after.kind).toBe("ok"); // either the old one or the new one, never garbage
     if (after.kind === "ok" && after.baton.runId === "2026-09-24-0900") expect(readFileSync(s.paths.baton, "utf8")).toBe(before);
-    expect(s.broker.load().orders).toHaveLength(2);
+    expect(trades(s.broker)).toHaveLength(2);
 
     const status = await result(spawnRun(s.root, "15:40", "--force"));
     expect(status).toBe("done");
-    expect(s.broker.load().orders).toHaveLength(2);
+    expect(trades(s.broker)).toHaveLength(2);
     expect(readBaton(s.paths.baton).kind).toBe("ok");
     expect(existsSync(s.paths.lock)).toBe(false);
   }, 90_000);
@@ -295,7 +295,7 @@ describe("6. the 21:40 run starts at 22:05 with the market closed", () => {
     const r = await runOnce(makeSlot("2026-09-24", "21:40"), false, t.deps({ brain, now: () => at2205 }));
     expect(r.status).toBe("done");
     if (r.status !== "done") return;
-    expect(t.broker.load().orders).toHaveLength(0);
+    expect(trades(t.broker)).toHaveLength(0);
     expect(r.baton.ordersRejected.map((x) => x.symbol).sort()).toEqual(["SPY", "TSLA"]);
     expect(r.baton.ordersRejected.every((x) => x.reason.includes("market is closed"))).toBe(true);
     expect(t.notifier.messages.at(-1)).toContain("market is closed");

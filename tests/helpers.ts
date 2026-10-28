@@ -34,3 +34,8 @@ export function setup(opts: { seed?: Partial<FakeState>; answer?: Decision; tele
   });
   return { root, paths, broker, notifier, deps, readLog: () => readFileSync(logFile, "utf8") };
 }
+
+/** The trades at the fake broker, leaving out the protective stops each run places. */
+export function trades(broker: { load(): FakeState }) {
+  return broker.load().orders.filter((o) => o.type === "market");
+}

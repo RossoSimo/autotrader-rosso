@@ -1,4 +1,5 @@
-import { MAX_TICKERS, MAX_WEIGHT, STOP_LOSS, UNIVERSE, type SlotName } from "./config";
+import { MAX_TICKERS, MAX_WEIGHT, UNIVERSE, type SlotName } from "./config";
+import { isWorkingStop } from "./stops";
 import type { Account, BrokerOrder, Position, ProposedOrder } from "./types";
 
 export interface CageInput {
@@ -9,6 +10,8 @@ export interface CageInput {
   positions: Position[];
   recentOrders: BrokerOrder[];
   prices: Record<string, number>;
+  /** The stop price each held ticker should have (see planStops). */
+  stops: Record<string, number>;
 }
 
 export interface AdmittedOrder extends ProposedOrder {
@@ -23,14 +26,16 @@ export interface Rejection {
 export interface CageResult {
   admitted: AdmittedOrder[];
   rejected: Rejection[];
+  /** False at the briefing and with the market closed: nothing may be sent, stops included. */
+  tradingAllowed: boolean;
 }
 
 const TERMINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced", "done_for_day", "stopped", "suspended"]);
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const usd = (x: number) => `$${x.toFixed(2)}`;
 
-export function stopLossTriggered(p: Position): boolean {
-  return p.qty > 0 && p.avgEntryPrice > 0 && p.currentPrice / p.avgEntryPrice - 1 <= STOP_LOSS;
+export function stopLossTriggered(p: Position, stopPrice: number | undefined): boolean {
+  return p.qty > 0 && stopPrice !== undefined && p.currentPrice <= stopPrice;
 }
 
 /** The model proposes, the code disposes. Pure function: same input, same verdict. */
@@ -41,16 +46,19 @@ export function applyCage(input: CageInput): CageResult {
   const reject = (order: ProposedOrder, reason: string) => rejected.push({ order, reason });
 
   const pos = new Map(positions.filter((p) => p.qty > 0).map((p) => [p.symbol, p]));
-  const open = input.recentOrders.filter((o) => !TERMINAL.has(o.status));
+  // A working stop is protection, not a pending sale: the run cancels it before any sell.
+  const open = input.recentOrders.filter((o) => !TERMINAL.has(o.status) && !isWorkingStop(o));
   const pendingQty = (sym: string, side: string) =>
     open.filter((o) => o.symbol === sym && o.side === side).reduce((s, o) => s + o.qty - o.filledQty, 0);
   const priceOf = (sym: string) => prices[sym] ?? pos.get(sym)?.currentPrice;
 
-  const forcedSells: AdmittedOrder[] = [...pos.values()].filter(stopLossTriggered).map((p) => ({
+  const forcedSells: AdmittedOrder[] = [...pos.values()].filter((p) => stopLossTriggered(p, input.stops[p.symbol])).map((p) => ({
     symbol: p.symbol,
     side: "sell" as const,
     qty: p.qty - pendingQty(p.symbol, "sell"),
-    why: `Stop loss: ${pct(p.currentPrice / p.avgEntryPrice - 1)} from cost basis ${usd(p.avgEntryPrice)} (forced by the cage).`,
+    why:
+      `Stop loss: ${usd(p.currentPrice)} is at or below the stop ${usd(input.stops[p.symbol]!)}, ` +
+      `${pct(p.currentPrice / p.avgEntryPrice - 1)} from cost basis ${usd(p.avgEntryPrice)} (forced by the cage).`,
     forced: true,
   })).filter((o) => o.qty > 0);
 
@@ -58,7 +66,7 @@ export function applyCage(input: CageInput): CageResult {
     const reason = input.slotName === "briefing" ? "no orders during the briefing" : "market is closed";
     for (const o of input.proposed) reject(o, reason);
     for (const o of forcedSells) reject(o, `${reason}; stop loss will be retried at the next run`);
-    return { admitted, rejected };
+    return { admitted, rejected, tradingAllowed: false };
   }
 
   admitted.push(...forcedSells);
@@ -131,5 +139,5 @@ export function applyCage(input: CageInput): CageResult {
     cashLeft -= cost;
     admitted.push({ ...o, forced: false });
   }
-  return { admitted, rejected };
+  return { admitted, rejected, tradingAllowed: true };
 }

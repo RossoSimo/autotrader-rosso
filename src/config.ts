@@ -6,7 +6,16 @@ export const DATA_BASE_URL = "https://data.alpaca.markets/v2";
 export const UNIVERSE = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "GLD", "TLT", "TSLA"] as const;
 export const MAX_TICKERS = 5;
 export const MAX_WEIGHT = 0.2;
-export const STOP_LOSS = -0.03;
+/**
+ * Stop loss, sized per ticker from its volatility: entry price minus STOP_ATR_MULT times the
+ * average true range of the last STOP_ATR_DAYS daily bars, kept between STOP_MIN and STOP_MAX
+ * below the entry. Without enough bars the stop falls back to STOP_FALLBACK below the entry.
+ */
+export const STOP_ATR_DAYS = 14;
+export const STOP_ATR_MULT = 2.5;
+export const STOP_MIN = 0.02;
+export const STOP_MAX = 0.1;
+export const STOP_FALLBACK = 0.03;
 
 export type SlotName = "briefing" | "opening" | "mid-session" | "closing";
 /**

@@ -13,6 +13,7 @@ const base: CageInput = {
   positions: [],
   recentOrders: [],
   prices: { SPY: 500, QQQ: 400, IWM: 200, AAPL: 200, MSFT: 400, NVDA: 100 },
+  stops: {},
 };
 const buy = (symbol: string, qty: number) => ({ symbol, side: "buy" as const, qty, why: "x" });
 const pos = (symbol: string, qty: number, avg: number, cur: number) => ({ symbol, qty, avgEntryPrice: avg, currentPrice: cur, marketValue: qty * cur });
@@ -41,14 +42,14 @@ describe("cage", () => {
     expect(r.rejected[0]!.reason).toContain("max 20.0%");
   });
 
-  test("stop loss at exactly -3% triggers; buying a stopped ticker is rejected", () => {
-    const r = applyCage({ ...base, positions: [pos("AAPL", 5, 200, 194)], proposed: [buy("AAPL", 1)] });
+  test("price exactly at the stop triggers it; buying a stopped ticker is rejected", () => {
+    const r = applyCage({ ...base, positions: [pos("AAPL", 5, 200, 194)], stops: { AAPL: 194 }, proposed: [buy("AAPL", 1)] });
     expect(r.admitted).toEqual([expect.objectContaining({ symbol: "AAPL", side: "sell", qty: 5, forced: true })]);
     expect(r.rejected[0]!.reason).toContain("under stop loss");
   });
 
   test("briefing rejects everything, including the stop loss", () => {
-    const r = applyCage({ ...base, slotName: "briefing", positions: [pos("AAPL", 5, 200, 150)], proposed: [buy("SPY", 1)] });
+    const r = applyCage({ ...base, slotName: "briefing", positions: [pos("AAPL", 5, 200, 150)], stops: { AAPL: 194 }, proposed: [buy("SPY", 1)] });
     expect(r.admitted).toHaveLength(0);
     expect(r.rejected).toHaveLength(2);
   });

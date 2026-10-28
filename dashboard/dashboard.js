@@ -139,7 +139,7 @@
   function renderPositions(s) {
     const el = $('[data-positions]'), meta = $('[data-pos-meta]');
     const r = s.rules;
-    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, sold automatically at ${pct(r.stopLoss, 0)} from cost`;
+    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, each with a stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below cost, set by its volatility`;
     meta.textContent = limits;
     if (!s.broker.ok) {
       el.innerHTML = `<p class="error-line">Couldn't load positions from Alpaca: ${esc(s.broker.error)}. <button class="card-link" type="button" data-refresh>Retry</button></p>`;
@@ -151,8 +151,9 @@
       return;
     }
     const rows = ps.map((p) => {
-      const toStop = p.fromCost - r.stopLoss;
-      const near = toStop < 0.01;
+      // How far the price can still fall before the stop at Alpaca sells it.
+      const toStop = p.stopPrice ? p.currentPrice / p.stopPrice - 1 : null;
+      const near = toStop !== null && toStop < 0.01;
       const w = Math.min(1, p.weight / r.maxWeight);
       return `<tr>
         <td><span class="sym">${esc(p.symbol)}</span></td>
@@ -161,10 +162,11 @@
         <td class="n hide-phone">${usd(p.currentPrice)}</td>
         <td class="n">${usd(p.marketValue)}</td>
         <td class="n"><span class="weight"><span class="track hide-phone" title="${pct(p.weight)} of the ${pct(r.maxWeight, 0)} cap"><span class="fill" style="width:${(w * 100).toFixed(1)}%"></span></span>${pct(p.weight)}</span></td>
-        <td class="n${near ? ' near-stop' : ''}">${signedPct(p.fromCost)}<span class="sub">${near ? `${(toStop * 100).toFixed(1)} pts to the stop` : ''}</span></td>
+        <td class="n">${signedPct(p.fromCost)}</td>
+        <td class="n${near || toStop === null ? ' near-stop' : ''}">${p.stopPrice ? usd(p.stopPrice) : 'none at Alpaca'}<span class="sub">${toStop === null ? '' : `${pct(toStop)} below last`}</span></td>
       </tr>`;
     }).join('');
-    el.innerHTML = `<div class="table-wrap"><table class="positions"><thead><tr><th>Ticker</th><th class="n">Shares</th><th class="n hide-phone">Avg cost</th><th class="n hide-phone">Last</th><th class="n">Value</th><th class="n">Weight<span class="hide-phone"> of equity</span></th><th class="n">From cost</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    el.innerHTML = `<div class="table-wrap"><table class="positions"><thead><tr><th>Ticker</th><th class="n">Shares</th><th class="n hide-phone">Avg cost</th><th class="n hide-phone">Last</th><th class="n">Value</th><th class="n">Weight<span class="hide-phone"> of equity</span></th><th class="n">From cost</th><th class="n">Stop</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
   // ---------- the decision ----------
@@ -179,6 +181,7 @@
       <div><h3>Why</h3><p>${esc(reasoning)}${cut ? ` <button class="card-link more" type="button" data-expand>Read all</button>` : ''}</p></div>
       <div><h3>For the next run</h3><p>${esc(full ? run.planNext : firstSentences(run.planNext, 2))}</p></div>
       <div><h3>Orders</h3>${orders.length ? `<ul class="orders">${orders.join('')}</ul>` : '<p class="muted">None: Rosso held.</p>'}</div>
+      ${run.stops.length ? `<div><h3>Stops at Alpaca</h3><ul class="orders">${run.stops.map((x) => `<li><span><b>${esc(x.symbol)} ${int(x.qty)} at ${usd(x.stopPrice)}</b></span><span class="muted">${esc(x.outcome)}</span><span class="why">${esc(x.basis)}</span></li>`).join('')}</ul></div>` : ''}
       ${run.alerts.length ? `<div><h3>Alerts</h3>${run.alerts.map((a) => `<p class="notice warn">${esc(a)}</p>`).join('')}</div>` : ''}
     </div>`;
   }
@@ -268,7 +271,7 @@
       $('[data-orders-meta]').textContent = `${os.length} order${os.length === 1 ? '' : 's'}`;
       ordersEl.innerHTML = os.length
         ? `<table><thead><tr><th>Order id</th><th>Side</th><th>Ticker</th><th class="n">Shares</th><th class="n">Filled</th><th class="n hide-phone">Avg price</th><th class="n hide-phone">Status</th><th class="n">Sent</th></tr></thead><tbody>${
-            os.map((o) => `<tr><td>${esc(o.clientOrderId)}</td><td>${esc(o.side === 'buy' ? 'Buy' : 'Sell')}</td><td><b>${esc(o.symbol)}</b></td><td class="n">${int(o.qty)}</td><td class="n">${int(o.filledQty)}</td><td class="n hide-phone">${o.filledAvgPrice == null ? '<span class="dash">—</span>' : usd(o.filledAvgPrice)}</td><td class="n hide-phone">${esc(o.status)}</td><td class="n">${esc(romeDay(o.submittedAt))}, ${esc(romeTime(o.submittedAt))}</td></tr>`).join('')
+            os.map((o) => `<tr><td>${esc(o.clientOrderId)}</td><td>${esc(o.side === 'buy' ? 'Buy' : 'Sell')}${o.type === 'stop' ? ` stop ${usd(o.stopPrice)}` : ''}</td><td><b>${esc(o.symbol)}</b></td><td class="n">${int(o.qty)}</td><td class="n">${int(o.filledQty)}</td><td class="n hide-phone">${o.filledAvgPrice == null ? '<span class="dash">—</span>' : usd(o.filledAvgPrice)}</td><td class="n hide-phone">${esc(o.status)}</td><td class="n">${esc(romeDay(o.submittedAt))}, ${esc(romeTime(o.submittedAt))}</td></tr>`).join('')
           }</tbody></table>`
         : '<p class="empty">No orders at Alpaca in the last 48 hours.</p>';
     }

@@ -28,6 +28,15 @@ export interface BrokerOrder {
   filledAvgPrice: number | null;
   status: string;
   submittedAt: string;
+  type: string;
+  stopPrice: number | null;
+}
+
+export interface Bar {
+  date: string; // YYYY-MM-DD, New York trading day
+  high: number;
+  low: number;
+  close: number;
 }
 
 export interface Clock {
@@ -42,6 +51,8 @@ export interface OrderRequest {
   side: Side;
   qty: number;
   clientOrderId: string;
+  /** Omitted means a market day order; a stop is a good-till-cancelled sell held at the broker. */
+  stopPrice?: number;
 }
 
 /** Thrown when the broker refuses a client_order_id it has already seen. */
@@ -51,10 +62,18 @@ export interface Broker {
   getAccount(): Promise<Account>;
   getPositions(): Promise<Position[]>;
   getOrders(since: Date): Promise<BrokerOrder[]>;
+  /** Every order still working, however old: stops are good-till-cancelled and outlive the 48h window. */
+  getOpenOrders(): Promise<BrokerOrder[]>;
   getClock(): Promise<Clock>;
   getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
   submitOrder(req: OrderRequest): Promise<BrokerOrder>;
+  /** Changes a working stop in place, so the position is never left without one. */
+  replaceStop(order: BrokerOrder, change: { qty: number; stopPrice: number; clientOrderId: string }): Promise<BrokerOrder>;
+  /** Resolves once the broker reports a final status: "canceled", or "filled" if the stop fired first. */
+  cancelOrder(order: BrokerOrder): Promise<BrokerOrder>;
   getLatestPrices(symbols: string[]): Promise<Record<string, number>>;
+  /** Completed daily bars only, oldest first. */
+  getDailyBars(symbols: string[], days: number): Promise<Record<string, Bar[]>>;
 }
 
 export interface ProposedOrder {
@@ -105,6 +124,17 @@ export interface Baton {
   planNext: string;
   ordersSubmitted: BatonOrder[];
   ordersRejected: { symbol: string; side: string; qty: number; reason: string }[];
+  /** Missing in batons written before stops were held at Alpaca. */
+  stops?: BatonStop[];
   alerts: string[];
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
+}
+
+export interface BatonStop {
+  symbol: string;
+  qty: number;
+  stopPrice: number;
+  /** How far below the entry, and where the distance came from. */
+  basis: string;
+  outcome: string;
 }

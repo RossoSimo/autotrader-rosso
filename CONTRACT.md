@@ -56,7 +56,10 @@ The briefing is pinned to Rome time. The other three are pinned to New York time
 
 - fixed universe: SPY QQQ IWM AAPL MSFT NVDA GLD TLT TSLA — everything else is rejected
 - maximum 5 tickers in the portfolio, maximum 20% of the account per ticker
-- stop loss at −3% from the cost basis: sells **even if the model doesn't ask for it**
+- stop loss sized per ticker from its volatility: 2.5 × the 14-day average true range below the cost basis, kept between −2% and −10% (−3% when there are not enough daily bars). It sells **even if the model doesn't ask for it**, two ways:
+  - every position has a good-till-cancelled **stop order held at Alpaca** for all its shares, so it fires between runs too. Each trading run places, resizes or cancels these stops after its orders (id `YYYY-MM-DD-HHMM-SYMBOL-stop`). A stop is **never lowered**, and none is left on a ticker that is no longer held.
+  - if a run finds the price at or below the stop anyway, the cage sells the position itself.
+- a stop holds its shares at Alpaca, so before any sell the run cancels that ticker's stop and waits for Alpaca to confirm
 - no shorts, no leverage, whole shares only
 - no orders during the briefing or when the market is closed
 

@@ -1,4 +1,5 @@
-import { MAX_TICKERS, MAX_WEIGHT, STOP_LOSS, UNIVERSE } from "./config";
+import { MAX_TICKERS, MAX_WEIGHT, STOP_MAX, STOP_MIN, UNIVERSE } from "./config";
+import type { StopDistance, StopPlan } from "./stops";
 import type { Account, Baton, BrokerOrder, Clock, Position, Slot } from "./types";
 
 const SLOT_DUTY: Record<Slot["name"], string> = {
@@ -20,6 +21,8 @@ export interface PromptContext {
   recentOrders: BrokerOrder[];
   clock: Clock;
   prices: Record<string, number>;
+  distances: Record<string, StopDistance>;
+  stopPlans: StopPlan[];
 }
 
 export function buildPrompt(c: PromptContext): string {
@@ -28,7 +31,12 @@ export function buildPrompt(c: PromptContext): string {
     marketOpen: c.clock.isOpen,
     account: c.account,
     latestPrices: c.prices,
-    positions: c.positions.map((p) => ({ ...p, pnlFromCostPct: +((p.currentPrice / p.avgEntryPrice - 1) * 100).toFixed(2) })),
+    positions: c.positions.map((p) => ({
+      ...p,
+      pnlFromCostPct: +((p.currentPrice / p.avgEntryPrice - 1) * 100).toFixed(2),
+      stopPrice: c.stopPlans.find((s) => s.symbol === p.symbol)?.stopPrice ?? null,
+    })),
+    stopDistanceBelowEntryForNewBuys: Object.fromEntries(Object.entries(c.distances).map(([sym, d]) => [sym, d.basis])),
     ordersLast48h: c.recentOrders.map(({ clientOrderId, symbol, side, qty, filledQty, status, submittedAt }) => ({
       clientOrderId, symbol, side, qty, filledQty, status, submittedAt,
     })),
@@ -45,7 +53,9 @@ export function buildPrompt(c: PromptContext): string {
     "The program enforces these rules in code and rejects anything that breaks them:",
     `universe ${UNIVERSE.join(" ")}; at most ${MAX_TICKERS} tickers; at most ${MAX_WEIGHT * 100}% of equity per ticker;`,
     `no shorts, no leverage (cash only), whole shares; no orders at the briefing or with the market closed;`,
-    `positions at ${STOP_LOSS * 100}% or worse from cost basis are sold automatically.`,
+    `every position has a stop-loss order held at the broker, set from the ticker's volatility between ${STOP_MIN * 100}% and ${STOP_MAX * 100}%`,
+    "below the cost basis (stopDistanceBelowEntryForNewBuys). It is placed and resized by the program, never lowered,",
+    "and fires between runs too. Do not propose stop orders: propose only buys and sells.",
     "",
     "Current state (JSON):",
     JSON.stringify(state, null, 2),
