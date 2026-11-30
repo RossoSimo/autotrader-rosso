@@ -1,21 +1,26 @@
 import { readBaton, writeBaton } from "./baton";
 import { applyCage } from "./cage";
-import { UNIVERSE, type Paths } from "./config";
+import { NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
 import { acquireLock, reconcile, releaseLock, updateLock, type LockData } from "./lock";
 import type { Logger } from "./log";
+import { protectPositions, releaseStops } from "./protect";
 import { buildPrompt } from "./prompt";
 import { dayPnl, formatAlert, formatReport } from "./report";
 import { missedSlots, nextSlot, romeFireTime } from "./slots";
+import { planStops, stopDistance, type StopDistance } from "./stops";
 import {
   DuplicateOrderError,
   type Account,
+  type Bar,
   type Baton,
   type BatonOrder,
+  type BatonStop,
   type Brain,
   type Broker,
   type BrokerOrder,
   type Clock,
   type Decision,
+  type NewsItem,
   type Notifier,
   type Position,
   type Slot,
@@ -101,12 +106,13 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
 
   // Step 3: the truth about the money.
-  let account: Account, positions: Position[], recentOrders: BrokerOrder[], clock: Clock;
+  let account: Account, positions: Position[], recentOrders: BrokerOrder[], openOrders: BrokerOrder[], clock: Clock;
   try {
-    [account, positions, recentOrders, clock] = await Promise.all([
+    [account, positions, recentOrders, openOrders, clock] = await Promise.all([
       broker.getAccount(),
       broker.getPositions(),
       broker.getOrders(new Date(d.now().getTime() - 48 * 3600_000)),
+      broker.getOpenOrders(),
       broker.getClock(),
     ]);
   } catch (e) {
@@ -125,11 +131,26 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not fetch prices (${errMsg(e)}); buys without a known price will be rejected`);
   }
+  let bars: Record<string, Bar[]> = {};
+  try {
+    bars = await broker.getDailyBars([...UNIVERSE], STOP_ATR_DAYS + 1);
+  } catch (e) {
+    log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance`);
+  }
+  let news: NewsItem[] | null = null;
+  try {
+    news = await broker.getNews([...UNIVERSE], new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
+    log.info(`${news.length} headline(s) in the last ${NEWS_HOURS}h`);
+  } catch (e) {
+    log.warn(`could not fetch news (${errMsg(e)}); the brain decides without headlines`);
+  }
+  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
+  const stopPlans = planStops(positions, openOrders, distances);
 
   // Step 4: the brain.
   let decision: Decision;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
   } catch (e) {
     await alert([`Brain error: ${errMsg(e)}. Proceeding with no proposed orders; cage rules (stop loss) still apply.`]);
@@ -141,7 +162,11 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
 
   // Step 5: the cage.
-  const cage = applyCage({ proposed: decision.orders, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices });
+  const stopPrices = Object.fromEntries(stopPlans.map((p) => [p.symbol, p.stopPrice]));
+  const cage = applyCage({
+    proposed: decision.orders, runId, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices,
+    stops: stopPrices, distances: Object.fromEntries(Object.entries(distances).map(([sym, x]) => [sym, x.distance])),
+  });
   const rejected = cage.rejected.map((r) => ({ symbol: r.order.symbol, side: r.order.side, qty: r.order.qty, reason: r.reason }));
   for (const r of rejected) log.warn(`REJECTED ${r.side} ${r.qty} ${r.symbol}: ${r.reason}`);
 
@@ -159,6 +184,26 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
         rec.outcome = `already at Alpaca (${existing.status}), not resent`;
         log.warn(`${id} already exists at Alpaca with status ${existing.status}: not resent`);
         continue;
+      }
+      if (o.side === "sell") {
+        // A working stop holds the shares: Alpaca refuses the sell until the stop is cancelled.
+        let soldByStop: number;
+        try {
+          soldByStop = await releaseStops(broker, o.symbol, openOrders, log);
+        } catch (e) {
+          rec.outcome = `FAILED, not sent: the stop at Alpaca could not be cancelled (${errMsg(e)})`;
+          await alert([`Could not cancel the stop on ${o.symbol} before selling, so ${id} was not sent: ${errMsg(e)}`]);
+          continue;
+        }
+        if (soldByStop) {
+          const left = (await broker.getPositions()).find((p) => p.symbol === o.symbol)?.qty ?? 0;
+          if (left <= 0) {
+            rec.outcome = `not sent: the stop at Alpaca already sold ${soldByStop}`;
+            log.warn(`${id}: ${rec.outcome}`);
+            continue;
+          }
+          rec.qty = o.qty = Math.min(o.qty, left);
+        }
       }
       lock.planned.push({ clientOrderId: id, symbol: o.symbol, side: o.side, qty: o.qty });
       updateLock(paths.lock, lock);
@@ -182,6 +227,22 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
     if (placed) await d.afterSubmit?.(placed);
   }
 
+  let stops: BatonStop[] = [];
+  if (cage.tradingAllowed) {
+    try {
+      const sentIds = submitted.filter((s) => s.outcome.startsWith("submitted")).map((s) => s.clientOrderId);
+      const plan = (p: (typeof lock.planned)[number]) => {
+        lock.planned.push(p);
+        updateLock(paths.lock, lock);
+      };
+      const protectedRun = await protectPositions({ broker, runId, distances, log, plan }, sentIds);
+      stops = protectedRun.stops;
+      if (protectedRun.problems.length) await alert(protectedRun.problems);
+    } catch (e) {
+      await alert([`Could not check the stops at Alpaca: ${errMsg(e)}. Positions may be unprotected until the next run.`]);
+    }
+  }
+
   let after: Account = account;
   try {
     after = await broker.getAccount();
@@ -190,7 +251,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held }, alerts, unresolved);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held }, alerts, unresolved, stops);
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -215,6 +276,7 @@ async function finish(
   snap: { account: Account; positions: string[] } | null,
   alerts: string[],
   keepLock = false,
+  stops: BatonStop[] = [],
 ): Promise<RunResult> {
   const sent = submitted.filter((s) => s.outcome.startsWith("submitted")).length;
   const baton: Baton = {
@@ -229,6 +291,7 @@ async function finish(
     planNext: decision.planNext,
     ordersSubmitted: submitted,
     ordersRejected: rejected,
+    stops,
     alerts,
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }
@@ -240,7 +303,7 @@ async function finish(
   d.log.info(`baton written: ${baton.summary}`);
 
   // Step 8: report, then release.
-  const report = formatReport({ slot, submitted, rejected, reasoning: decision.reasoning, account: snap?.account ?? null, next: nextSlot(slot) });
+  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, next: nextSlot(slot) });
   if (!(await d.notifier.send(report))) d.log.warn("end-of-run report could not be delivered to Telegram");
   if (keepLock) d.log.warn("lock kept on purpose: the next run will reconcile the UNKNOWN orders");
   else releaseLock(d.paths.lock);

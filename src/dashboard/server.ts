@@ -22,7 +22,8 @@ export interface DashboardOptions {
 /** Read-only: it never places orders or touches the lock. Bound to localhost because it has no login. */
 export function serveDashboard(o: DashboardOptions) {
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    // Local by default; the container sets DASHBOARD_HOST=0.0.0.0 so Docker can publish the port.
+    hostname: process.env.DASHBOARD_HOST || "127.0.0.1",
     port: o.port,
     async fetch(req) {
       const url = new URL(req.url);

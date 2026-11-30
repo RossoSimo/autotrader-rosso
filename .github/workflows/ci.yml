@@ -1,0 +1,31 @@
+name: CI
+
+# Runs on GitHub's machines only. The repo is public, so PR code (forks included)
+# must never reach the self-hosted runner on the home server.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun test
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t autotrader-rosso:ci .
+      - name: Smoke test the image
+        run: |
+          docker run --rm autotrader-rosso:ci claude --version
+          docker run --rm autotrader-rosso:ci bun src/cli.ts status --fake

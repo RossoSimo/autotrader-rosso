@@ -7,12 +7,15 @@ import { dueSlot, firesAt, latestSlotToday, missedSlots, nextSlot, makeSlot, rom
 
 const base: CageInput = {
   proposed: [],
+  runId: "2026-09-24-1540",
   slotName: "opening",
   marketOpen: true,
   account: { equity: 100_000, cash: 100_000, buyingPower: 100_000, lastEquity: 100_000, status: "ACTIVE" },
   positions: [],
   recentOrders: [],
   prices: { SPY: 500, QQQ: 400, IWM: 200, AAPL: 200, MSFT: 400, NVDA: 100 },
+  stops: {},
+  distances: {},
 };
 const buy = (symbol: string, qty: number) => ({ symbol, side: "buy" as const, qty, why: "x" });
 const pos = (symbol: string, qty: number, avg: number, cur: number) => ({ symbol, qty, avgEntryPrice: avg, currentPrice: cur, marketValue: qty * cur });
@@ -41,16 +44,53 @@ describe("cage", () => {
     expect(r.rejected[0]!.reason).toContain("max 20.0%");
   });
 
-  test("stop loss at exactly -3% triggers; buying a stopped ticker is rejected", () => {
-    const r = applyCage({ ...base, positions: [pos("AAPL", 5, 200, 194)], proposed: [buy("AAPL", 1)] });
+  test("price exactly at the stop triggers it; buying a stopped ticker is rejected", () => {
+    const r = applyCage({ ...base, positions: [pos("AAPL", 5, 200, 194)], stops: { AAPL: 194 }, proposed: [buy("AAPL", 1)] });
     expect(r.admitted).toEqual([expect.objectContaining({ symbol: "AAPL", side: "sell", qty: 5, forced: true })]);
     expect(r.rejected[0]!.reason).toContain("under stop loss");
   });
 
   test("briefing rejects everything, including the stop loss", () => {
-    const r = applyCage({ ...base, slotName: "briefing", positions: [pos("AAPL", 5, 200, 150)], proposed: [buy("SPY", 1)] });
+    const r = applyCage({ ...base, slotName: "briefing", positions: [pos("AAPL", 5, 200, 150)], stops: { AAPL: 194 }, proposed: [buy("SPY", 1)] });
     expect(r.admitted).toHaveLength(0);
     expect(r.rejected).toHaveLength(2);
+  });
+
+  test("a buy losing more than 1% at its stop is trimmed, not rejected", () => {
+    // 1% of 100k = $1000; NVDA at $100 with a 10% stop risks $10 a share -> at most 100 shares.
+    const r = applyCage({ ...base, distances: { NVDA: 0.1 }, proposed: [buy("NVDA", 150)] });
+    expect(r.admitted).toEqual([expect.objectContaining({ symbol: "NVDA", qty: 100 })]);
+    expect(r.admitted[0]!.why).toContain("trimmed by the cage from 150 to 100");
+  });
+
+  test("risk per trade rejects when not even one share fits", () => {
+    const r = applyCage({ ...base, account: { ...base.account, equity: 1000, lastEquity: 1000 }, distances: { SPY: 0.1 }, proposed: [buy("SPY", 1)] });
+    expect(r.rejected[0]!.reason).toContain("risk per trade");
+  });
+
+  test("daily loss limit blocks buys but not sells or the stop loss", () => {
+    const account = { ...base.account, equity: 96_000, lastEquity: 100_000 };
+    const positions = [pos("QQQ", 2, 400, 400), pos("AAPL", 5, 200, 190)];
+    const r = applyCage({
+      ...base, account, positions, stops: { AAPL: 194 },
+      proposed: [buy("SPY", 1), { symbol: "QQQ", side: "sell", qty: 2, why: "x" }],
+    });
+    expect(r.admitted.map((a) => `${a.side} ${a.symbol}`)).toEqual(["sell AAPL", "sell QQQ"]);
+    expect(r.rejected[0]!.reason).toContain("daily loss limit");
+  });
+
+  test("trade limit counts today's earlier runs, not this run's own orders", () => {
+    const order = (id: string, status = "filled", filledQty = 1) =>
+      ({ clientOrderId: id, symbol: "SPY", side: "buy", type: "market", qty: 1, filledQty, status, submittedAt: "", stopPrice: null }) as any;
+    const recentOrders = [
+      ...["SPY", "QQQ", "IWM", "AAPL", "MSFT"].map((s) => order(`2026-09-24-0940-${s}-buy`)),
+      order("2026-09-24-0940-GLD-buy", "canceled", 0), // never traded: not counted
+      order("2026-09-23-2140-TLT-sell"), // yesterday: not counted
+      order("2026-09-24-1540-NVDA-buy"), // this run, relaunched: not counted
+    ];
+    const r = applyCage({ ...base, recentOrders, proposed: [buy("NVDA", 1), buy("SPY", 1)] });
+    expect(r.admitted.map((a) => a.symbol)).toEqual(["NVDA"]);
+    expect(r.rejected[0]!.reason).toContain("trade limit");
   });
 
   test("duplicate ticker+side in one decision is rejected", () => {

@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { readLock } from "../src/lock";
 import { runOnce } from "../src/run";
 import { makeSlot } from "../src/slots";
-import { setup } from "./helpers";
+import { setup, trades } from "./helpers";
 
 const opening = makeSlot("2026-09-24", "15:40");
 
@@ -23,7 +23,7 @@ describe("contract tests", () => {
       expect(forced.baton.ordersSubmitted.every((o) => o.outcome.includes("already at Alpaca"))).toBe(true);
     }
 
-    const orders = t.broker.load().orders;
+    const orders = trades(t.broker);
     expect(orders.map((o) => o.clientOrderId).sort()).toEqual(["2026-09-24-1540-GLD-buy", "2026-09-24-1540-SPY-buy"]);
     expect(t.readLog()).toContain("not resent");
   });
@@ -45,7 +45,7 @@ describe("contract tests", () => {
     const alert = t.notifier.messages.find((m) => m.startsWith("⚠") && m.includes("interrupted"));
     expect(alert).toContain("2026-09-24-1540-SPY-buy] went out");
 
-    const orders = t.broker.load().orders;
+    const orders = trades(t.broker);
     expect(orders.filter((o) => o.symbol === "SPY")).toHaveLength(1);
     expect(orders.filter((o) => o.symbol === "GLD")).toHaveLength(1);
     expect(existsSync(t.paths.lock)).toBe(false);
@@ -88,7 +88,7 @@ describe("contract tests", () => {
     const reasons = Object.fromEntries(r.baton.ordersRejected.map((x) => [x.symbol, x.reason]));
     expect(reasons.XYZ).toContain("not in the allowed universe");
     expect(reasons.NVDA).toContain("max 20.0%");
-    expect(t.broker.load().orders.map((o) => o.symbol)).toEqual(["AAPL"]);
+    expect(trades(t.broker).map((o) => o.symbol)).toEqual(["AAPL"]);
     const report = t.notifier.messages.at(-1)!;
     expect(report).toContain("XYZ: XYZ is not in the allowed universe");
     expect(report).toContain("NVDA: NVDA would be");
@@ -106,11 +106,11 @@ describe("contract tests", () => {
     });
     const r = await runOnce(opening, false, t.deps());
     expect(r.status).toBe("done");
-    const orders = t.broker.load().orders;
+    const orders = trades(t.broker);
     expect(orders).toHaveLength(1);
     expect(orders[0]).toMatchObject({ symbol: "SPY", side: "sell", qty: 20, clientOrderId: "2026-09-24-1540-SPY-sell" });
     expect(t.broker.load().positions.SPY).toBeUndefined();
-    expect(t.notifier.messages.at(-1)).toContain("Stop loss: -4.0%");
+    expect(t.notifier.messages.at(-1)).toContain("-4.0% from cost basis");
   });
 
   test("6. corrupted baton -> counts as no baton, run proceeds with the broker", async () => {
@@ -120,7 +120,7 @@ describe("contract tests", () => {
     const r = await runOnce(opening, false, t.deps());
     expect(r.status).toBe("done");
     expect(t.notifier.messages.some((m) => m.startsWith("⚠") && m.includes("corrupted"))).toBe(true);
-    expect(t.broker.load().orders).toHaveLength(2);
+    expect(trades(t.broker)).toHaveLength(2);
     expect(JSON.parse(readFileSync(t.paths.baton, "utf8")).runId).toBe("2026-09-24-1540");
     expect(readdirSync(t.paths.historyDir)).toEqual(["2026-09-24-1540.json"]);
   });
@@ -131,7 +131,7 @@ describe("other guarantees", () => {
     const t = setup({ seed: { marketOpen: false } });
     const r = await runOnce(opening, false, t.deps());
     expect(r.status).toBe("done");
-    expect(t.broker.load().orders).toHaveLength(0);
+    expect(trades(t.broker)).toHaveLength(0);
     expect(t.notifier.messages.at(-1)).toContain("market is closed");
   });
 
@@ -149,7 +149,7 @@ describe("other guarantees", () => {
     const r = await runOnce(opening, false, t.deps({ brain: failing }));
     expect(r.status).toBe("done");
     expect(t.notifier.messages.some((m) => m.startsWith("⚠") && m.includes("Brain error: model timeout"))).toBe(true);
-    expect(t.broker.load().orders.map((o) => `${o.side} ${o.symbol}`)).toEqual(["sell TLT"]);
+    expect(trades(t.broker).map((o) => `${o.side} ${o.symbol}`)).toEqual(["sell TLT"]);
   });
 
   test("every message carries the run id", async () => {

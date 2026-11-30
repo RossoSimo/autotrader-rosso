@@ -1,10 +1,11 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readBaton } from "../baton";
-import { MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_LOSS, UNIVERSE, type Paths } from "../config";
+import { MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
 import { readLock } from "../lock";
+import { isWorkingStop } from "../stops";
 import { firesAt, isWeekday, makeSlot, missedSlots, nextSlot, romeNow, zonedInstant, zonedNow } from "../slots";
-import type { Baton, Broker, Slot } from "../types";
+import type { Baton, BatonStop, Broker, Slot } from "../types";
 
 export type SlotStatus = "done" | "running" | "due" | "missed" | "upcoming" | "skipped" | "off";
 
@@ -36,12 +37,13 @@ export interface RunRow {
   planNext: string;
   ordersSubmitted: Baton["ordersSubmitted"];
   ordersRejected: Baton["ordersRejected"];
+  stops: BatonStop[];
 }
 
 export interface DashboardState {
   now: string;
   fake: boolean;
-  rules: { universe: readonly string[]; maxTickers: number; maxWeight: number; stopLoss: number; graceMinutes: number };
+  rules: { universe: readonly string[]; maxTickers: number; maxWeight: number; stopMin: number; stopMax: number; graceMinutes: number };
   day: {
     date: string;
     weekday: boolean;
@@ -60,8 +62,8 @@ export interface DashboardState {
         ok: true;
         account: { equity: number; cash: number; lastEquity: number; buyingPower: number; status: string };
         clock: { isOpen: boolean; nextOpen: string; nextClose: string };
-        positions: { symbol: string; qty: number; avgEntryPrice: number; currentPrice: number; marketValue: number; weight: number; fromCost: number }[];
-        orders: { clientOrderId: string; symbol: string; side: string; qty: number; filledQty: number; filledAvgPrice: number | null; status: string; submittedAt: string }[];
+        positions: { symbol: string; qty: number; avgEntryPrice: number; currentPrice: number; marketValue: number; weight: number; fromCost: number; stopPrice: number | null }[];
+        orders: { clientOrderId: string; symbol: string; side: string; type: string; stopPrice: number | null; qty: number; filledQty: number; filledAvgPrice: number | null; status: string; submittedAt: string }[];
       };
 }
 
@@ -111,6 +113,7 @@ export function readRuns(historyDir: string): RunRow[] {
       planNext: b.planNext,
       ordersSubmitted: b.ordersSubmitted,
       ordersRejected: b.ordersRejected,
+      stops: b.stops ?? [],
     });
   }
   return out;
@@ -151,12 +154,17 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
 
   let brokerState: DashboardState["broker"];
   try {
-    const [account, positions, orders, clock] = await Promise.all([
+    const [account, positions, orders, open, clock] = await Promise.all([
       broker.getAccount(),
       broker.getPositions(),
       broker.getOrders(new Date(now.getTime() - 48 * 3600_000)),
+      broker.getOpenOrders(),
       broker.getClock(),
     ]);
+    const stopOf = (symbol: string) => {
+      const prices = open.filter((o) => o.symbol === symbol && isWorkingStop(o)).map((o) => o.stopPrice!);
+      return prices.length ? Math.max(...prices) : null;
+    };
     brokerState = {
       ok: true,
       account: { equity: account.equity, cash: account.cash, lastEquity: account.lastEquity, buyingPower: account.buyingPower, status: account.status },
@@ -166,10 +174,11 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
           ...p,
           weight: account.equity ? p.marketValue / account.equity : 0,
           fromCost: p.avgEntryPrice ? p.currentPrice / p.avgEntryPrice - 1 : 0,
+          stopPrice: stopOf(p.symbol),
         }))
         .sort((a, b) => b.marketValue - a.marketValue),
-      orders: orders.map(({ clientOrderId, symbol, side, qty, filledQty, filledAvgPrice, status, submittedAt }) => ({
-        clientOrderId, symbol, side, qty, filledQty, filledAvgPrice, status, submittedAt,
+      orders: orders.map(({ clientOrderId, symbol, side, type, stopPrice, qty, filledQty, filledAvgPrice, status, submittedAt }) => ({
+        clientOrderId, symbol, side, type, stopPrice, qty, filledQty, filledAvgPrice, status, submittedAt,
       })),
     };
   } catch (e) {
@@ -179,7 +188,7 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
   return {
     now: now.toISOString(),
     fake: opts.fake,
-    rules: { universe: UNIVERSE, maxTickers: MAX_TICKERS, maxWeight: MAX_WEIGHT, stopLoss: STOP_LOSS, graceMinutes: SCHEDULE_GRACE_MINUTES },
+    rules: { universe: UNIVERSE, maxTickers: MAX_TICKERS, maxWeight: MAX_WEIGHT, stopMin: STOP_MIN, stopMax: STOP_MAX, graceMinutes: SCHEDULE_GRACE_MINUTES },
     day: {
       date,
       weekday,

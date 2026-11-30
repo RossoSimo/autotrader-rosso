@@ -42,7 +42,7 @@ describe("dashboard state", () => {
   test("a broker failure is reported in the block, redacted, and the rest still renders", async () => {
     const t = setup();
     const fail = async () => { throw new Error("network error with KEY123"); };
-    const down = { getAccount: fail, getPositions: fail, getOrders: fail, getClock: fail } as unknown as Broker;
+    const down = { getAccount: fail, getPositions: fail, getOrders: fail, getOpenOrders: fail, getClock: fail } as unknown as Broker;
     const s = await buildState(t.paths, down, new Date("2026-09-24T13:00:00Z"), { fake: false, redact: (x) => x.replace("KEY123", "***") });
     expect(s.broker).toEqual({ ok: false, error: "network error with ***" });
     expect(s.day.slots).toHaveLength(4);
