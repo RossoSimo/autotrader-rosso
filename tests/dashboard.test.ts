@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runOnce } from "../src/run";
 import { buildState } from "../src/dashboard/state";
+import { serveDashboard } from "../src/dashboard/server";
 import { makeSlot } from "../src/slots";
 import type { Broker } from "../src/types";
 import { setup } from "./helpers";
@@ -54,5 +55,29 @@ describe("dashboard state", () => {
     writeFileSync(join(t.paths.historyDir, "2026-09-24-1540.json"), "{ not json");
     const s = await buildState(t.paths, t.broker, new Date("2026-09-24T13:00:00Z"), opts);
     expect(s.runs.map((r) => r.runId)).toEqual(["2026-09-24-0900"]);
+  });
+});
+
+describe("dashboard server", () => {
+  test("viewers share one broker snapshot within the cache window", async () => {
+    const t = setup();
+    let calls = 0;
+    const counting = new Proxy(t.broker, {
+      get(target, prop, receiver) {
+        const v = Reflect.get(target, prop, receiver);
+        if (prop === "getAccount") return (...a: unknown[]) => (calls++, (v as Function).apply(target, a));
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as Broker;
+    const server = serveDashboard({ paths: t.paths, staticDir: join(import.meta.dir, "..", "dashboard"), broker: counting, fake: true, port: 0, redact: (s) => s, cacheMs: 60_000 });
+    try {
+      const url = `http://${server.hostname}:${server.port}/api/state`;
+      const res = await Promise.all(Array.from({ length: 20 }, () => fetch(url)));
+      expect(res.every((r) => r.ok)).toBe(true);
+      await fetch(url);
+      expect(calls).toBe(1);
+    } finally {
+      server.stop(true);
+    }
   });
 });

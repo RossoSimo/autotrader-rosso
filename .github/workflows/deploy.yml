@@ -31,6 +31,11 @@ jobs:
           test -f "$AUTOTRADER_DATA/secrets.ts" || { echo "::error::missing $AUTOTRADER_DATA/secrets.ts"; exit 1; }
           test -f "$AUTOTRADER_DATA/claude.env" || echo "::warning::no $AUTOTRADER_DATA/claude.env: the brain needs a Claude login"
           mkdir -p "$AUTOTRADER_DATA/state" "$AUTOTRADER_DATA/logs" "$AUTOTRADER_DATA/claude"
+          # Server-only additions (e.g. the tunnel network) stay on the server, not in the public repo.
+          if [ -f "$AUTOTRADER_DATA/compose.override.yaml" ]; then
+            echo "COMPOSE_FILE=compose.yaml:$AUTOTRADER_DATA/compose.override.yaml" >> "$GITHUB_ENV"
+            echo "using $AUTOTRADER_DATA/compose.override.yaml"
+          fi
 
       # Restarting mid-run would leave the lock behind; the next run would recover, but it's cleaner to wait.
       - name: Wait for any run in progress
@@ -53,6 +58,11 @@ jobs:
           docker compose ps
           docker compose exec -T scheduler claude --version
           docker compose exec -T scheduler bun src/cli.ts status
+          for i in $(seq 1 10); do
+            docker compose exec -T dashboard bun -e 'const r = await fetch("http://127.0.0.1:4173/api/state"); process.exit(r.ok ? 0 : 1)' && { echo "dashboard ok"; exit 0; }
+            sleep 3
+          done
+          echo "::error::dashboard did not answer on /api/state"; exit 1
 
       - name: Clean up old images
         if: always()
