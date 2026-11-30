@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { LOCK_STALE_MINUTES } from "./config";
 import type { Broker, Side } from "./types";
@@ -42,8 +42,35 @@ export function readLock(path: string): LockData | "unreadable" | null {
   }
 }
 
+/** A takeover directory older than this belongs to a process that died mid-takeover. */
+const TAKEOVER_STALE_MS = 60_000;
+
+function createLock(path: string, mine: LockData): boolean {
+  try {
+    // "wx" fails if another process created the lock between our check and now.
+    const fd = openSync(path, "wx");
+    writeFileSync(fd, JSON.stringify(mine, null, 2));
+    closeSync(fd);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readRaw(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function acquireLock(path: string, mine: LockData, now: Date): AcquireResult {
   mkdirSync(dirname(path), { recursive: true });
+  const raw = readRaw(path);
+  if (raw === null) {
+    return createLock(path, mine) ? { ok: true, previous: null } : { ok: false, reason: "another run grabbed the lock at the same moment" };
+  }
   const previous = readLock(path);
   if (previous && previous !== "unreadable") {
     const ageMin = (now.getTime() - new Date(previous.startedAt).getTime()) / 60_000;
@@ -52,16 +79,32 @@ export function acquireLock(path: string, mine: LockData, now: Date): AcquireRes
       return { ok: false, reason: `run ${previous.runId} (pid ${previous.pid}) is still running` };
     }
   }
-  if (previous) rmSync(path, { force: true });
+  // Replacing a dead lock is delete + create, two steps. Without this guard, a second run that also
+  // saw the dead lock could delete the lock the first run had just created, and both would proceed.
+  const takeover = `${path}.takeover`;
   try {
-    // "wx" fails if another process created the lock between our check and now.
-    const fd = openSync(path, "wx");
-    writeFileSync(fd, JSON.stringify(mine, null, 2));
-    closeSync(fd);
+    mkdirSync(takeover);
   } catch {
-    return { ok: false, reason: "another run grabbed the lock at the same moment" };
+    let abandoned = false;
+    try {
+      abandoned = Date.now() - statSync(takeover).mtimeMs > TAKEOVER_STALE_MS;
+    } catch {}
+    if (!abandoned) return { ok: false, reason: "another run is taking over the interrupted run's lock" };
+    rmSync(takeover, { recursive: true, force: true });
+    try {
+      mkdirSync(takeover);
+    } catch {
+      return { ok: false, reason: "another run is taking over the interrupted run's lock" };
+    }
   }
-  return { ok: true, previous };
+  try {
+    // Only replace the exact lock we judged dead; if it changed, someone else already took over.
+    if (readRaw(path) !== raw) return { ok: false, reason: "another run took over the interrupted run's lock first" };
+    rmSync(path, { force: true });
+    return createLock(path, mine) ? { ok: true, previous } : { ok: false, reason: "another run grabbed the lock at the same moment" };
+  } finally {
+    rmSync(takeover, { recursive: true, force: true });
+  }
 }
 
 export function updateLock(path: string, data: LockData) {
