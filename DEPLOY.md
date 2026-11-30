@@ -71,8 +71,7 @@ The dashboard has no host port. Your existing `cloudflared` container reaches it
 1. Find the network your cloudflared container is on:
    ```sh
    docker ps --filter ancestor=cloudflare/cloudflared --format '{{.Names}}'
-   docker inspect <cloudflared-container> --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"
-"}}{{end}}'
+   docker inspect <cloudflared-container> --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}'
    ```
 2. Create `/opt/autotrader/compose.override.yaml`, replacing `<network>` with that name:
    ```yaml
