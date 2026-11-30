@@ -1,0 +1,42 @@
+# Everything that must survive a redeploy lives on the host in AUTOTRADER_DATA (default /opt/autotrader):
+#   secrets.ts   Alpaca + Telegram keys (copy of secrets.example.ts, filled in)
+#   claude.env   CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`
+#   state/       baton, lock, history
+#   logs/        run and scheduler logs
+#   claude/      Claude Code config
+# All of it must be owned by uid 1000 (the image's `bun` user).
+name: autotrader
+
+x-app: &app
+  build: .
+  image: autotrader-rosso:latest
+  init: true # reaps the `claude` child processes
+  restart: unless-stopped
+  volumes:
+    - ${AUTOTRADER_DATA:-/opt/autotrader}/secrets.ts:/app/secrets.ts:ro
+    - ${AUTOTRADER_DATA:-/opt/autotrader}/state:/app/state
+    - ${AUTOTRADER_DATA:-/opt/autotrader}/logs:/app/logs
+
+services:
+  scheduler:
+    <<: *app
+    command: ["bun", "src/cli.ts", "schedule"]
+    env_file:
+      - path: ${AUTOTRADER_DATA:-/opt/autotrader}/claude.env
+        required: false
+    environment:
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+    volumes:
+      - ${AUTOTRADER_DATA:-/opt/autotrader}/secrets.ts:/app/secrets.ts:ro
+      - ${AUTOTRADER_DATA:-/opt/autotrader}/state:/app/state
+      - ${AUTOTRADER_DATA:-/opt/autotrader}/logs:/app/logs
+      - ${AUTOTRADER_DATA:-/opt/autotrader}/claude:/home/bun/.claude
+
+  dashboard:
+    <<: *app
+    command: ["bun", "src/cli.ts", "dashboard", "--port", "4173"]
+    environment:
+      DASHBOARD_HOST: 0.0.0.0
+    # No auth on the dashboard: set DASHBOARD_BIND=127.0.0.1 to keep it off the LAN.
+    ports:
+      - ${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-4173}:4173

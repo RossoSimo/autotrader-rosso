@@ -1,0 +1,59 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two deploys at once, and never cancel one halfway.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: [self-hosted, linux, autotrader]
+    environment: production
+    env:
+      AUTOTRADER_DATA: /opt/autotrader
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the server's data folder
+        run: |
+          test -f "$AUTOTRADER_DATA/secrets.ts" || { echo "::error::missing $AUTOTRADER_DATA/secrets.ts"; exit 1; }
+          test -f "$AUTOTRADER_DATA/claude.env" || echo "::warning::no $AUTOTRADER_DATA/claude.env: the brain needs a Claude login"
+          mkdir -p "$AUTOTRADER_DATA/state" "$AUTOTRADER_DATA/logs" "$AUTOTRADER_DATA/claude"
+
+      # Restarting mid-run would leave the lock behind; the next run would recover, but it's cleaner to wait.
+      - name: Wait for any run in progress
+        run: |
+          for i in $(seq 1 60); do
+            [ -f "$AUTOTRADER_DATA/state/run.lock" ] || exit 0
+            echo "a run is in progress, waiting ($i/60)"
+            sleep 10
+          done
+          echo "::warning::lock still present after 10 minutes; deploying anyway (the next run will reconcile)"
+
+      - name: Build
+        run: docker compose build --pull
+
+      - name: Start
+        run: docker compose up -d --remove-orphans
+
+      - name: Smoke test
+        run: |
+          docker compose ps
+          docker compose exec -T scheduler claude --version
+          docker compose exec -T scheduler bun src/cli.ts status
+
+      - name: Clean up old images
+        if: always()
+        run: docker image prune -f
