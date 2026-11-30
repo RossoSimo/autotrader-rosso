@@ -4,6 +4,7 @@
 #   state/       baton, lock, history
 #   logs/        run and scheduler logs
 #   claude/      Claude Code config
+#   compose.override.yaml  (optional) server-only additions, e.g. the Cloudflare tunnel network
 # All of it must be owned by uid 1000 (the image's `bun` user).
 name: autotrader
 
@@ -37,6 +38,5 @@ services:
     command: ["bun", "src/cli.ts", "dashboard", "--port", "4173"]
     environment:
       DASHBOARD_HOST: 0.0.0.0
-    # No auth on the dashboard: set DASHBOARD_BIND=127.0.0.1 to keep it off the LAN.
-    ports:
-      - ${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-4173}:4173
+    # No host port: the dashboard is reached through the Cloudflare tunnel,
+    # which joins it via the server's compose.override.yaml (see DEPLOY.md).

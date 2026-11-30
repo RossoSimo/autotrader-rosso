@@ -1,6 +1,6 @@
 # Deploying to the home server
 
-Two containers run from one image: `scheduler` (the bot) and `dashboard` (port 4173).
+Two containers run from one image: `scheduler` (the bot) and `dashboard` (public, through a Cloudflare Tunnel).
 A push to `main` runs the tests on GitHub, then a self-hosted runner on the server rebuilds the image and restarts both containers.
 Pull requests are tested on GitHub's machines only. They never run on the server.
 
@@ -64,7 +64,36 @@ The repo is public and the runner is on your home network:
 
 The workflows never send PR code to the runner, and these two settings add a second layer of protection.
 
-### 5. Stop the bot on your PC
+### 5. Public dashboard (Cloudflare Tunnel)
+
+The dashboard has no host port. Your existing `cloudflared` container reaches it over a shared Docker network.
+
+1. Find the network your cloudflared container is on:
+   ```sh
+   docker ps --filter ancestor=cloudflare/cloudflared --format '{{.Names}}'
+   docker inspect <cloudflared-container> --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}'
+   ```
+2. Create `/opt/autotrader/compose.override.yaml`, replacing `<network>` with that name:
+   ```yaml
+   services:
+     dashboard:
+       networks:
+         default:
+         tunnel:
+           aliases: [autotrader-dashboard]
+   networks:
+     tunnel:
+       external: true
+       name: <network>
+   ```
+   The deploy picks this file up automatically. To apply it now, run **Actions → Deploy → Run workflow**.
+3. In **Cloudflare Zero Trust → Networks → Tunnels → your tunnel → Public hostname → Add**:
+   - Subdomain and domain: e.g. `autotrader.yourdomain.com`
+   - Service: `HTTP`, URL: `autotrader-dashboard:4173`
+
+The dashboard is read-only (GET only, no orders, secrets redacted). All viewers share one Alpaca snapshot, refreshed at most every 30 s, so traffic can't eat the bot's Alpaca rate limit.
+
+### 6. Stop the bot on your PC
 
 Only **one** scheduler may run against the paper account. Stop `bun run schedule` everywhere else before the first deploy.
 
@@ -76,7 +105,7 @@ Only **one** scheduler may run against the paper account. Stop `bun run schedule
 | Bot status | `docker compose -p autotrader exec scheduler bun src/cli.ts status` |
 | Scheduler log | `docker compose -p autotrader logs -f scheduler` or `/opt/autotrader/logs/` |
 | Run a slot now | `docker compose -p autotrader exec scheduler bun src/cli.ts once --slot 15:40` |
-| Dashboard | `http://<server>:4173` (no auth: set `DASHBOARD_BIND=127.0.0.1` in the runner's env to keep it off the LAN) |
+| Dashboard | your Cloudflare hostname, e.g. `https://autotrader.yourdomain.com` |
 | Stop everything | `docker compose -p autotrader down` |
 
 The deploy waits up to 10 minutes for a run in progress (`state/run.lock`) to finish before restarting.
