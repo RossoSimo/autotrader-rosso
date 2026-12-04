@@ -23,7 +23,7 @@ jobs:
       - name: Test with coverage
         shell: bash # implies pipefail, so a failing test still fails the step through tee
         run: |
-          bun test --coverage --coverage-reporter=text --coverage-reporter=lcov | tee coverage.txt
+          bun test --coverage --coverage-reporter=text --coverage-reporter=lcov 2>&1 | tee coverage.txt
           {
             echo '### Test coverage'
             echo '```'
