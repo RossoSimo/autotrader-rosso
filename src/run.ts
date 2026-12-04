@@ -122,7 +122,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
       reasoning: `The run could not read the account from Alpaca (${errMsg(e)}). No decision was taken and no order was sent.`,
       planNext: baton?.planNext ?? "Read the account from Alpaca; the previous run could not reach it.",
     };
-    return finish(slot, d, failed, [], [], null, alerts);
+    return finish(slot, d, failed, [], [], null, alerts, false, [], baton?.brainDownSince);
   }
   log.info(`account equity ${account.equity} cash ${account.cash}; ${positions.length} positions; market ${clock.isOpen ? "open" : "closed"}`);
   let prices: Record<string, number> = {};
@@ -149,11 +149,20 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
 
   // Step 4: the brain.
   let decision: Decision;
+  // Stays set while the brain keeps failing, so a long outage is called out instead of drowning in routine alerts.
+  let brainDownSince: string | undefined = baton?.brainDownSince ?? runId;
   try {
     decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
+    brainDownSince = undefined;
   } catch (e) {
-    await alert([`Brain error: ${errMsg(e)}. Proceeding with no proposed orders; cage rules (stop loss) still apply.`]);
+    const lines = [`Brain error: ${errMsg(e)}. Proceeding with no proposed orders; cage rules (stop loss) still apply.`];
+    if (baton?.brainDownSince) {
+      lines.push(
+        `🛑 The brain has failed at every run since ${baton.brainDownSince}: no decisions are being made and only the stops manage the account. Fix it before the next run.`,
+      );
+    }
+    await alert(lines);
     decision = {
       orders: [],
       reasoning: `The brain failed (${errMsg(e)}), so no discretionary order was considered. Only the cage's automatic rules were applied.`,
@@ -251,7 +260,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held }, alerts, unresolved, stops);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held }, alerts, unresolved, stops, brainDownSince);
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -277,6 +286,7 @@ async function finish(
   alerts: string[],
   keepLock = false,
   stops: BatonStop[] = [],
+  brainDownSince?: string,
 ): Promise<RunResult> {
   const sent = submitted.filter((s) => s.outcome.startsWith("submitted")).length;
   const baton: Baton = {
@@ -293,6 +303,7 @@ async function finish(
     ordersRejected: rejected,
     stops,
     alerts,
+    ...(brainDownSince ? { brainDownSince } : {}),
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }
       : { equity: 0, cash: 0, dayPnl: 0, positions: ["unknown: broker unavailable"] },
