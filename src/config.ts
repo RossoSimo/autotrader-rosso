@@ -5,6 +5,12 @@ export const DATA_BASE_URL = "https://data.alpaca.markets/v2";
 export const NEWS_BASE_URL = "https://data.alpaca.markets/v1beta1";
 
 export const UNIVERSE = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "GLD", "TLT", "TSLA"] as const;
+/**
+ * The index the bot has to beat, and the first trading day that counts: the bot's live start
+ * (the October runs were setup and testing). Both lines start from the close of the day before.
+ */
+export const BENCHMARK = "SPY";
+export const BENCHMARK_START = "2026-11-30";
 export const MAX_TICKERS = 5;
 export const MAX_WEIGHT = 0.2;
 /** A buy may lose at most this share of equity if its stop fills; bigger buys are trimmed. */
