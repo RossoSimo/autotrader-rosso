@@ -1,0 +1,3 @@
+[test]
+# Report coverage for src/ only, not for the tests themselves.
+coverageSkipTestFiles = true

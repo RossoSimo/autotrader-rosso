@@ -1,0 +1,16 @@
+name: Idea or feature request
+description: Suggest a change to the bot, the cage or the dashboard
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What you'd like to change, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Effect on safety
+      description: Does it touch the cage, stops, order ids or secrets? How does it stay safe?

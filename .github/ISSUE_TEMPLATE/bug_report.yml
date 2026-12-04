@@ -1,0 +1,37 @@
+name: Bug report
+description: Something the bot or the dashboard did wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste keys, tokens or the contents of `secrets.ts`.** For security problems, use [private reporting](https://github.com/RossoSimo/autotrader-rosso/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Commands, the slot, and whether you used `--fake`.
+      placeholder: bun run once --fake --slot 15:40 --force
+  - type: input
+    id: run
+    attributes:
+      label: Run id
+      description: From the log file or the Telegram message, e.g. `run 2026-09-24-1540`.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines from `logs/`. Secrets are redacted there, but check anyway.
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Bun version, OS, Docker or not.

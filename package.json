@@ -1,12 +1,33 @@
 {
   "name": "autotrader-rosso",
+  "version": "0.1.0",
+  "description": "Experimental AI-driven paper-trading bot: Claude decides, hard-coded risk rules dispose, Alpaca paper account executes.",
   "private": true,
+  "license": "MIT",
+  "author": "Simone Rosso",
+  "homepage": "https://autotrader.simonerosso.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RossoSimo/autotrader-rosso.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RossoSimo/autotrader-rosso/issues"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  },
   "type": "module",
   "scripts": {
     "schedule": "bun src/cli.ts schedule",
     "once": "bun src/cli.ts once",
     "status": "bun src/cli.ts status",
     "dashboard": "bun src/cli.ts dashboard",
-    "test": "bun test"
+    "test": "bun test",
+    "test:coverage": "bun test --coverage",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
   }
 }
