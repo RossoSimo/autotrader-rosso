@@ -10,7 +10,7 @@ Include what you found, how to reproduce it, and what an attacker could do with 
 
 ## In scope
 
-- Anything that could leak secrets (`secrets.ts`, the Claude token) through logs, Telegram messages, the dashboard or its API
+- Anything that could leak secrets.
 - Ways to make the bot place orders it shouldn't: bypassing the cage, the paper-only check, or order de-duplication
 - Prompt injection through news headlines that changes what the bot does
 - Anything that lets pull request code reach the self-hosted deploy runner
