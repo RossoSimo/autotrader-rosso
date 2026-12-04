@@ -1,4 +1,4 @@
-import { BENCHMARK, BENCHMARK_STOP, STOP_ATR_DAYS, STOP_ATR_MULT, STOP_FALLBACK, STOP_MAX, STOP_MIN } from "./config";
+import { STOP_ATR_DAYS, STOP_ATR_MULT, STOP_FALLBACK, STOP_MAX, STOP_MIN } from "./config";
 import type { Bar, BrokerOrder, Position } from "./types";
 
 export interface StopDistance {
@@ -43,12 +43,6 @@ export function stopDistance(bars: Bar[] | undefined): StopDistance {
   return { distance, basis: `${pct(distance)} (${STOP_ATR_MULT} x ${STOP_ATR_DAYS}-day ATR of ${pct(atr / last)}${clamp})` };
 }
 
-/** The benchmark gets a fixed, wide backstop; every other ticker a stop from its own volatility. */
-export function stopDistanceFor(symbol: string, bars: Bar[] | undefined): StopDistance {
-  if (symbol === BENCHMARK) return { distance: BENCHMARK_STOP, basis: `${pct(BENCHMARK_STOP)} (fixed backstop for the benchmark)` };
-  return stopDistance(bars);
-}
-
 export function isWorkingStop(o: BrokerOrder): boolean {
   return o.type === "stop" && o.side === "sell" && o.stopPrice !== null;
 }
@@ -62,7 +56,7 @@ export function planStops(positions: Position[], openOrders: BrokerOrder[], dist
   return positions
     .filter((p) => p.qty > 0 && p.avgEntryPrice > 0)
     .map((p) => {
-      const d = distances[p.symbol] ?? stopDistanceFor(p.symbol, undefined);
+      const d = distances[p.symbol] ?? stopDistance(undefined);
       const reference = Math.max(p.avgEntryPrice, p.currentPrice || 0);
       const fromEntry = cents(reference * (1 - d.distance));
       const working = openOrders.filter((o) => o.symbol === p.symbol && isWorkingStop(o)).map((o) => o.stopPrice!);

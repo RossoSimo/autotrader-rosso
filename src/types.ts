@@ -116,12 +116,6 @@ export interface Decision {
   orders: ProposedOrder[];
   reasoning: string;
   planNext: string;
-  /**
-   * Share of equity (0-100) to keep in cash. Cash above it is swept into the benchmark at a buy run.
-   * Undefined (no decision, or an old answer) means no sweep.
-   */
-  cashTargetPct?: number;
-  cashWhy?: string;
 }
 
 export interface Brain {
@@ -149,7 +143,7 @@ export interface BatonOrder extends Thesis {
   outcome: string;
   /** Latest price when the order was decided; with Baton.benchmarkPrice it scores the decision later. */
   price?: number;
-  /** Sent by the program's own rules (stop loss, cash sweep), not by the brain. */
+  /** Sent by the program's own rules (the stop loss), not by the brain. */
   forced?: boolean;
 }
 
@@ -168,8 +162,6 @@ export interface Baton {
   alerts: string[];
   /** The benchmark's latest price at this run. */
   benchmarkPrice?: number;
-  cashTargetPct?: number;
-  cashWhy?: string;
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
 }
 

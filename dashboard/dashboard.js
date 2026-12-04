@@ -188,7 +188,7 @@
   function renderPositions(s) {
     const el = $('[data-positions]'), meta = $('[data-pos-meta]');
     const r = s.rules;
-    const limits = `Max ${r.maxTickers} tickers; ${esc(r.benchmark)} up to ${pct(r.maxWeights[r.benchmark], 0)} of equity, the others ${pct(Math.min(...Object.values(r.maxWeights)), 0)} to ${pct(Math.max(...Object.entries(r.maxWeights).filter(([k]) => k !== r.benchmark).map(([, v]) => v)), 0)}; each with a trailing stop at Alpaca, ${pct(r.benchmarkStop, 0)} for ${esc(r.benchmark)}, ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} for the others, set by their volatility`;
+    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, each with a trailing stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below the higher of cost and last price, set by its volatility`;
     meta.textContent = limits;
     if (!s.broker.ok) {
       el.innerHTML = `<p class="error-line">Couldn't load positions from Alpaca: ${esc(s.broker.error)}. <button class="card-link" type="button" data-refresh>Retry</button></p>`;
@@ -203,15 +203,14 @@
       // How far the price can still fall before the stop at Alpaca sells it.
       const toStop = p.stopPrice ? p.currentPrice / p.stopPrice - 1 : null;
       const near = toStop !== null && toStop < 0.01;
-      const cap = r.maxWeights[p.symbol] || 1;
-      const w = Math.min(1, p.weight / cap);
+      const w = Math.min(1, p.weight / r.maxWeight);
       return `<tr>
         <td><span class="sym">${esc(p.symbol)}</span></td>
         <td class="n">${int(p.qty)}</td>
         <td class="n hide-phone">${usd(p.avgEntryPrice)}</td>
         <td class="n hide-phone">${usd(p.currentPrice)}</td>
         <td class="n">${usd(p.marketValue)}</td>
-        <td class="n"><span class="weight"><span class="track hide-phone" title="${pct(p.weight)} of the ${pct(cap, 0)} cap"><span class="fill" style="width:${(w * 100).toFixed(1)}%"></span></span>${pct(p.weight)}</span></td>
+        <td class="n"><span class="weight"><span class="track hide-phone" title="${pct(p.weight)} of the ${pct(r.maxWeight, 0)} cap"><span class="fill" style="width:${(w * 100).toFixed(1)}%"></span></span>${pct(p.weight)}</span></td>
         <td class="n">${signedPct(p.fromCost)}</td>
         <td class="n${near || toStop === null ? ' near-stop' : ''}">${p.stopPrice ? usd(p.stopPrice) : 'none at Alpaca'}<span class="sub">${toStop === null ? '' : `${pct(toStop)} below last`}</span></td>
       </tr>`;

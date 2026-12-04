@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readBaton } from "../baton";
 import { loadBenchmark, type Benchmark } from "../benchmark";
-import { BENCHMARK, BENCHMARK_STOP, MAX_TICKERS, MAX_WEIGHTS, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
+import { BENCHMARK, MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
 import { readLock } from "../lock";
 import { isWorkingStop } from "../stops";
 import { firesAt, isWeekday, makeSlot, missedSlots, nextSlot, romeNow, zonedInstant, zonedNow } from "../slots";
@@ -44,7 +44,7 @@ export interface RunRow {
 export interface DashboardState {
   now: string;
   fake: boolean;
-  rules: { universe: readonly string[]; benchmark: string; maxTickers: number; maxWeights: Record<string, number>; stopMin: number; stopMax: number; benchmarkStop: number; graceMinutes: number };
+  rules: { universe: readonly string[]; maxTickers: number; maxWeight: number; stopMin: number; stopMax: number; graceMinutes: number };
   day: {
     date: string;
     weekday: boolean;
@@ -200,7 +200,7 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
   return {
     now: now.toISOString(),
     fake: opts.fake,
-    rules: { universe: UNIVERSE, benchmark: BENCHMARK, maxTickers: MAX_TICKERS, maxWeights: MAX_WEIGHTS, stopMin: STOP_MIN, stopMax: STOP_MAX, benchmarkStop: BENCHMARK_STOP, graceMinutes: SCHEDULE_GRACE_MINUTES },
+    rules: { universe: UNIVERSE, maxTickers: MAX_TICKERS, maxWeight: MAX_WEIGHT, stopMin: STOP_MIN, stopMax: STOP_MAX, graceMinutes: SCHEDULE_GRACE_MINUTES },
     day: {
       date,
       weekday,

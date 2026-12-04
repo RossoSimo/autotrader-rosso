@@ -3,7 +3,7 @@ import type { Confidence, Decision, ProposedOrder } from "../types";
 export const DECISION_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["orders", "reasoning", "planNext", "cashTargetPct", "cashWhy"],
+  required: ["orders", "reasoning", "planNext"],
   properties: {
     orders: {
       type: "array",
@@ -15,7 +15,7 @@ export const DECISION_SCHEMA = {
           symbol: { type: "string" },
           side: { type: "string", enum: ["buy", "sell"] },
           qty: { type: "integer", minimum: 1 },
-          why: { type: "string", description: "One sentence, in English: why this beats holding the benchmark." },
+          why: { type: "string", description: "One sentence, in English: the edge this trade expects over the benchmark." },
           horizonDays: { type: "integer", minimum: 1, maximum: 365, description: "Trading days the bet needs to play out." },
           invalidation: { type: "string", description: "One sentence, in English: what would prove the thesis wrong." },
           confidence: { type: "string", enum: ["low", "medium", "high"] },
@@ -24,13 +24,6 @@ export const DECISION_SCHEMA = {
     },
     reasoning: { type: "string", description: "3 to 5 sentences, in English." },
     planNext: { type: "string", description: "What the next run should check, in English." },
-    cashTargetPct: {
-      type: "number",
-      minimum: 0,
-      maximum: 100,
-      description: "Share of equity to keep in cash after this run; cash above it is swept into the benchmark at the opening run.",
-    },
-    cashWhy: { type: "string", description: "One sentence, in English: why that much cash. Empty when the target is 0." },
   },
 } as const;
 
@@ -57,12 +50,5 @@ export function parseDecision(raw: unknown): Decision {
     return order;
   });
   const decision: Decision = { orders, reasoning: r.reasoning.trim(), planNext: r.planNext.trim() };
-  if (r.cashTargetPct !== undefined) {
-    if (typeof r.cashTargetPct !== "number" || !Number.isFinite(r.cashTargetPct) || r.cashTargetPct < 0 || r.cashTargetPct > 100) {
-      throw new Error("brain output: cashTargetPct must be a number from 0 to 100");
-    }
-    decision.cashTargetPct = r.cashTargetPct;
-    decision.cashWhy = typeof r.cashWhy === "string" ? r.cashWhy.trim() : "";
-  }
   return decision;
 }

@@ -10,7 +10,7 @@ import { dayPnl, formatAlert, formatReport } from "./report";
 import { missedSlots, nextSlot, romeFireTime } from "./slots";
 import { buildScorecard, type Scorecard } from "./scorecard";
 import { computeSignals } from "./signals";
-import { planStops, stopDistanceFor, type StopDistance } from "./stops";
+import { planStops, stopDistance, type StopDistance } from "./stops";
 import {
   DuplicateOrderError,
   type Account,
@@ -154,7 +154,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not compute the benchmark (${errMsg(e)}); the brain decides without it`);
   }
-  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistanceFor(s, bars[s])]));
+  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
   const signals = Object.keys(bars).length ? computeSignals(bars, UNIVERSE) : null;
   let scorecard: Scorecard | null = null;
   try {
@@ -183,9 +183,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   const cage = applyCage({
     proposed: decision.orders, runId, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices,
     stops: stopPrices, distances: Object.fromEntries(Object.entries(distances).map(([sym, x]) => [sym, x.distance])),
-    cashTargetPct: decision.cashTargetPct,
   });
-  for (const n of cage.notes) log.info(n);
   const rejected = cage.rejected.map((r) => ({ symbol: r.order.symbol, side: r.order.side, qty: r.order.qty, reason: r.reason }));
   for (const r of rejected) log.warn(`REJECTED ${r.side} ${r.qty} ${r.symbol}: ${r.reason}`);
 
@@ -235,7 +233,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
       updateLock(paths.lock, lock);
       placed = await broker.submitOrder({ symbol: o.symbol, side: o.side, qty: o.qty, clientOrderId: id });
       rec.outcome = `submitted (${placed.status})`;
-      log.info(`SUBMITTED ${id} ${o.side} ${o.qty} ${o.symbol}${o.forced ? " [forced by the cage]" : ""}: ${placed.status}`);
+      log.info(`SUBMITTED ${id} ${o.side} ${o.qty} ${o.symbol}${o.forced ? " [forced stop loss]" : ""}: ${placed.status}`);
     } catch (e) {
       if (e instanceof DuplicateOrderError) {
         rec.outcome = "rejected by Alpaca as duplicate id, not resent";
@@ -277,7 +275,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK], notes: cage.notes }, alerts, unresolved, stops);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK] }, alerts, unresolved, stops);
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -299,7 +297,7 @@ async function finish(
   decision: Decision,
   submitted: BatonOrder[],
   rejected: Baton["ordersRejected"],
-  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null; benchmarkPrice?: number; notes?: string[] } | null,
+  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null; benchmarkPrice?: number } | null,
   alerts: string[],
   keepLock = false,
   stops: BatonStop[] = [],
@@ -320,7 +318,6 @@ async function finish(
     stops,
     alerts,
     ...(snap?.benchmarkPrice ? { benchmarkPrice: snap.benchmarkPrice } : {}),
-    ...(decision.cashTargetPct !== undefined ? { cashTargetPct: decision.cashTargetPct, cashWhy: decision.cashWhy ?? "" } : {}),
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }
       : { equity: 0, cash: 0, dayPnl: 0, positions: ["unknown: broker unavailable"] },
@@ -331,7 +328,7 @@ async function finish(
   d.log.info(`baton written: ${baton.summary}`);
 
   // Step 8: report, then release.
-  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, notes: snap?.notes ?? [], cashTargetPct: decision.cashTargetPct, cashWhy: decision.cashWhy, next: nextSlot(slot) });
+  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, next: nextSlot(slot) });
   if (!(await d.notifier.send(report))) d.log.warn("end-of-run report could not be delivered to Telegram");
   if (keepLock) d.log.warn("lock kept on purpose: the next run will reconcile the UNKNOWN orders");
   else releaseLock(d.paths.lock);
