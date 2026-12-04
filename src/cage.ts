@@ -1,5 +1,6 @@
 import {
-  MAX_DAILY_LOSS, MAX_RISK_PER_TRADE, MAX_TICKERS, MAX_TRADES_PER_DAY, MAX_WEIGHT, STOP_FALLBACK, UNIVERSE, type SlotName,
+  BENCHMARK, BUY_SLOTS, CASH_BUFFER, MAX_DAILY_LOSS, MAX_RISK_PER_TRADE, MAX_TICKERS, MAX_TRADES_PER_DAY, maxWeightOf,
+  STOP_FALLBACK, SWEEP_MIN, UNIVERSE, type SlotName,
 } from "./config";
 import { isWorkingStop } from "./stops";
 import type { Account, BrokerOrder, Position, ProposedOrder } from "./types";
@@ -18,6 +19,8 @@ export interface CageInput {
   stops: Record<string, number>;
   /** Stop distance below entry a new buy of each ticker would get (fraction, see stopDistance). */
   distances: Record<string, number>;
+  /** The brain's cash target, 0-100; undefined means no cash sweep this run. */
+  cashTargetPct?: number;
 }
 
 export interface AdmittedOrder extends ProposedOrder {
@@ -34,6 +37,8 @@ export interface CageResult {
   rejected: Rejection[];
   /** False at the briefing and with the market closed: nothing may be sent, stops included. */
   tradingAllowed: boolean;
+  /** Why the cash sweep did not run, when it had cash to invest. */
+  notes: string[];
 }
 
 const TERMINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced", "done_for_day", "stopped", "suspended"]);
@@ -72,7 +77,7 @@ export function applyCage(input: CageInput): CageResult {
     const reason = input.slotName === "briefing" ? "no orders during the briefing" : "market is closed";
     for (const o of input.proposed) reject(o, reason);
     for (const o of forcedSells) reject(o, `${reason}; stop loss will be retried at the next run`);
-    return { admitted, rejected, tradingAllowed: false };
+    return { admitted, rejected, tradingAllowed: false, notes: [] };
   }
 
   admitted.push(...forcedSells);
@@ -91,6 +96,19 @@ export function applyCage(input: CageInput): CageResult {
   ).length;
 
   const stopped = new Set(forcedSells.map((o) => o.symbol));
+  const buySlot = BUY_SLOTS.includes(input.slotName);
+  const notes: string[] = [];
+  const heldTickers = () => {
+    const fullyClosed = new Set(
+      admitted.filter((a) => a.side === "sell" && a.qty >= (pos.get(a.symbol)?.qty ?? 0)).map((a) => a.symbol),
+    );
+    return new Set([
+      ...[...pos.keys()].filter((s) => !fullyClosed.has(s)),
+      ...open.filter((x) => x.side === "buy").map((x) => x.symbol),
+      ...admitted.filter((a) => a.side === "buy").map((a) => a.symbol),
+    ]);
+  };
+  const exposureOf = (sym: string, price: number) => (pos.get(sym)?.marketValue ?? 0) + pendingQty(sym, "buy") * price;
 
   // Sells first, so a ticker being closed frees its slot before buys are counted.
   const ordered = [...input.proposed].sort((a, b) => (a.side === b.side ? 0 : a.side === "sell" ? -1 : 1));
@@ -129,7 +147,11 @@ export function applyCage(input: CageInput): CageResult {
       continue;
     }
 
-    // Sells always go through these two: they only reduce risk.
+    // Sells always go through these three: they only reduce risk.
+    if (!buySlot) {
+      reject(o, `buys are accepted only at the ${BUY_SLOTS.join(" and ")} run; this run may only sell`);
+      continue;
+    }
     if (buysHalted) {
       reject(o, `daily loss limit: the account is ${pct(dayPnl)} today (limit -${pct(MAX_DAILY_LOSS)}), no new buys until tomorrow`);
       continue;
@@ -144,8 +166,9 @@ export function applyCage(input: CageInput): CageResult {
       reject(o, `no price available for ${o.symbol}`);
       continue;
     }
+    // Buying the benchmark is a move towards the neutral position, not a bet: no risk-per-trade limit.
     const distance = input.distances[o.symbol] ?? STOP_FALLBACK;
-    const maxQty = Math.floor((MAX_RISK_PER_TRADE * account.equity) / (price * distance));
+    const maxQty = o.symbol === BENCHMARK ? Infinity : Math.floor((MAX_RISK_PER_TRADE * account.equity) / (price * distance));
     if (maxQty < 1) {
       reject(o, `risk per trade: one ${o.symbol} share would lose more than ${pct(MAX_RISK_PER_TRADE)} of the account at its stop`);
       continue;
@@ -163,19 +186,13 @@ export function applyCage(input: CageInput): CageResult {
       reject(o, `no leverage: costs ${usd(cost)} but only ${usd(Math.max(cashLeft, 0))} cash available`);
       continue;
     }
-    const exposure = (pos.get(o.symbol)?.marketValue ?? 0) + pendingQty(o.symbol, "buy") * price + cost;
-    if (exposure > MAX_WEIGHT * account.equity) {
-      reject(o, `${o.symbol} would be ${pct(exposure / account.equity)} of the account (max ${pct(MAX_WEIGHT)})`);
+    const exposure = exposureOf(o.symbol, price) + cost;
+    const cap = maxWeightOf(o.symbol);
+    if (exposure > cap * account.equity) {
+      reject(o, `${o.symbol} would be ${pct(exposure / account.equity)} of the account (max ${pct(cap)})`);
       continue;
     }
-    const fullyClosed = new Set(
-      admitted.filter((a) => a.side === "sell" && a.qty >= (pos.get(a.symbol)?.qty ?? 0)).map((a) => a.symbol),
-    );
-    const tickers = new Set([
-      ...[...pos.keys()].filter((s) => !fullyClosed.has(s)),
-      ...open.filter((x) => x.side === "buy").map((x) => x.symbol),
-      ...admitted.filter((a) => a.side === "buy").map((a) => a.symbol),
-    ]);
+    const tickers = heldTickers();
     if (!tickers.has(o.symbol) && tickers.size >= MAX_TICKERS) {
       reject(o, `would hold more than ${MAX_TICKERS} tickers`);
       continue;
@@ -183,5 +200,41 @@ export function applyCage(input: CageInput): CageResult {
     cashLeft -= cost;
     admitted.push({ ...o, forced: false });
   }
-  return { admitted, rejected, tradingAllowed: true };
+
+  // The cash sweep: idle cash is a bet against the index, so cash above the brain's target goes into it.
+  const target = Math.max((input.cashTargetPct ?? 0) / 100, CASH_BUFFER);
+  const excess = cashLeft - target * account.equity;
+  if (buySlot && input.cashTargetPct !== undefined && excess >= SWEEP_MIN * account.equity) {
+    const price = priceOf(BENCHMARK);
+    const skip = (why: string) => notes.push(`Cash sweep skipped (${usd(excess)} above the ${pct(target)} cash target): ${why}.`);
+    const stopFired = input.recentOrders.some((o) => o.symbol === BENCHMARK && isSellStop(o) && o.filledQty > 0);
+    if (buysHalted) skip("the daily loss limit stops new buys today");
+    else if (stopped.has(BENCHMARK)) skip(`${BENCHMARK} is under stop loss`);
+    else if (stopFired) skip(`the ${BENCHMARK} stop fired in the last 48 hours; the brain decides when to go back in`);
+    else if (admitted.some((a) => a.symbol === BENCHMARK)) skip(`this run already trades ${BENCHMARK}; the sweep waits for the next buy run`);
+    else if (!price || price <= 0) skip(`no price for ${BENCHMARK}`);
+    else if (tradedToday + admitted.length >= MAX_TRADES_PER_DAY) skip(`the limit of ${MAX_TRADES_PER_DAY} orders a day is reached`);
+    else if (!heldTickers().has(BENCHMARK) && heldTickers().size >= MAX_TICKERS) skip(`${MAX_TICKERS} tickers are already held`);
+    else {
+      const room = maxWeightOf(BENCHMARK) * account.equity - exposureOf(BENCHMARK, price);
+      const qty = Math.floor(Math.min(excess, room) / price);
+      if (qty >= 1) {
+        admitted.push({
+          symbol: BENCHMARK,
+          side: "buy",
+          qty,
+          why:
+            `Cash sweep: ${pct(cashLeft / account.equity)} of the account was cash against a ${pct(target)} target, ` +
+            `so ${usd(qty * price)} goes into the benchmark (rule of the program, not a decision of the brain).`,
+          forced: true,
+        });
+      }
+    }
+  }
+  return { admitted, rejected, tradingAllowed: true, notes };
+}
+
+/** A sell stop, working or not: a filled one is a stop that fired. */
+function isSellStop(o: BrokerOrder): boolean {
+  return o.type === "stop" && o.side === "sell";
 }

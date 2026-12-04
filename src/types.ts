@@ -94,7 +94,18 @@ export interface Broker {
   getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]>;
 }
 
-export interface ProposedOrder {
+export type Confidence = "low" | "medium" | "high";
+
+/** The thesis behind a discretionary order, kept so later runs can score it against the benchmark. */
+export interface Thesis {
+  /** How many trading days the bet needs to play out. */
+  horizonDays?: number;
+  /** What would prove it wrong. */
+  invalidation?: string;
+  confidence?: Confidence;
+}
+
+export interface ProposedOrder extends Thesis {
   symbol: string;
   side: Side;
   qty: number;
@@ -105,6 +116,12 @@ export interface Decision {
   orders: ProposedOrder[];
   reasoning: string;
   planNext: string;
+  /**
+   * Share of equity (0-100) to keep in cash. Cash above it is swept into the benchmark at a buy run.
+   * Undefined (no decision, or an old answer) means no sweep.
+   */
+  cashTargetPct?: number;
+  cashWhy?: string;
 }
 
 export interface Brain {
@@ -123,13 +140,17 @@ export interface Slot {
   runId: string; // YYYY-MM-DD-HHMM
 }
 
-export interface BatonOrder {
+export interface BatonOrder extends Thesis {
   clientOrderId: string;
   symbol: string;
   side: Side;
   qty: number;
   why: string;
   outcome: string;
+  /** Latest price when the order was decided; with Baton.benchmarkPrice it scores the decision later. */
+  price?: number;
+  /** Sent by the program's own rules (stop loss, cash sweep), not by the brain. */
+  forced?: boolean;
 }
 
 export interface Baton {
@@ -145,6 +166,10 @@ export interface Baton {
   /** Missing in batons written before stops were held at Alpaca. */
   stops?: BatonStop[];
   alerts: string[];
+  /** The benchmark's latest price at this run. */
+  benchmarkPrice?: number;
+  cashTargetPct?: number;
+  cashWhy?: string;
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
 }
 

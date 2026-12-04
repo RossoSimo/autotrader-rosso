@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_FAKE_STATE } from "../src/broker/fake";
 import { runOnce } from "../src/run";
 import { makeSlot } from "../src/slots";
-import { averageTrueRange, planStops, stopDistance } from "../src/stops";
+import { averageTrueRange, planStops, stopDistance, stopDistanceFor } from "../src/stops";
 import type { Bar, BrokerOrder, Decision } from "../src/types";
 import { setup, trades } from "./helpers";
 
@@ -19,12 +19,14 @@ const working = (orders: BrokerOrder[]) =>
   orders.filter((o) => o.type === "stop" && o.status === "new").map((o) => `${o.symbol} ${o.qty} @ ${o.stopPrice}`).sort();
 
 describe("stop distance", () => {
-  test("2.5 x ATR, held between 2% and 10%; fallback without enough bars", () => {
+  test("3 x ATR, held between 4% and 15%; fallback without enough bars; the benchmark a fixed 15%", () => {
     expect(averageTrueRange(bars(500, 8))).toBeCloseTo(8);
-    expect(stopDistance(bars(500, 8)).distance).toBeCloseTo(0.04); // 1.6% a day
-    expect(stopDistance(bars(230, 1)).distance).toBe(0.02); // too calm: the floor
-    expect(stopDistance(bars(250, 15)).distance).toBe(0.1); // too wild: the ceiling
+    expect(stopDistance(bars(500, 8)).distance).toBeCloseTo(0.048); // 1.6% a day
+    expect(stopDistance(bars(230, 1)).distance).toBe(0.04); // too calm: the floor
+    expect(stopDistance(bars(250, 15)).distance).toBe(0.15); // too wild: the ceiling
     expect(stopDistance(bars(500, 8, 10))).toMatchObject({ distance: 0.03, basis: expect.stringContaining("fallback") });
+    expect(stopDistanceFor("SPY", bars(500, 8))).toMatchObject({ distance: 0.15, basis: expect.stringContaining("benchmark") });
+    expect(stopDistanceFor("QQQ", bars(500, 8)).distance).toBeCloseTo(0.048);
   });
 
   test("the true range counts the gap from the previous close", () => {
@@ -36,9 +38,19 @@ describe("stop distance", () => {
   test("a stop already working at the broker is never lowered", () => {
     const pos = [{ symbol: "SPY", qty: 10, avgEntryPrice: 500, currentPrice: 505, marketValue: 5050 }];
     const stop = { type: "stop", side: "sell", symbol: "SPY", stopPrice: 488, qty: 10 } as BrokerOrder;
-    const wide = { SPY: { distance: 0.06, basis: "6.0% below entry" } };
+    const wide = { SPY: { distance: 0.06, basis: "6.0%" } };
     expect(planStops(pos, [stop], wide)[0]).toMatchObject({ stopPrice: 488, basis: expect.stringContaining("kept") });
-    expect(planStops(pos, [], wide)[0]!.stopPrice).toBe(470);
+    // It trails the higher of cost and the last price.
+    expect(planStops(pos, [], wide)[0]).toMatchObject({ stopPrice: 474.7, basis: "6.0% below the last price" });
+  });
+
+  test("the stop trails a winner up, and stays put when the price falls back", () => {
+    const wide = { QQQ: { distance: 0.05, basis: "5.0%" } };
+    const up = [{ symbol: "QQQ", qty: 10, avgEntryPrice: 400, currentPrice: 440, marketValue: 4400 }];
+    expect(planStops(up, [], wide)[0]!.stopPrice).toBe(418);
+    const stop = { type: "stop", side: "sell", symbol: "QQQ", stopPrice: 418, qty: 10 } as BrokerOrder;
+    const back = [{ ...up[0]!, currentPrice: 425, marketValue: 4250 }];
+    expect(planStops(back, [stop], wide)[0]!.stopPrice).toBe(418);
   });
 });
 
@@ -46,10 +58,10 @@ describe("stops at Alpaca", () => {
   test("every buy leaves a stop for all its shares, priced from each ticker's own volatility", async () => {
     const t = setup({ seed: { bars: { SPY: bars(500, 8), GLD: bars(230, 1) } } });
     const r = await runOnce(opening, false, t.deps());
-    expect(working(t.broker.load().orders)).toEqual(["GLD 5 @ 225.4", "SPY 10 @ 480"]);
+    expect(working(t.broker.load().orders)).toEqual(["GLD 5 @ 220.8", "SPY 10 @ 425"]);
     if (r.status !== "done") throw new Error(r.status);
     expect(r.baton.stops!.map((s) => s.outcome)).toEqual(["placed", "placed"]);
-    expect(t.notifier.messages.at(-1)).toContain("Stops at Alpaca:\n• SPY 10 at $480.00: placed");
+    expect(t.notifier.messages.at(-1)).toContain("Stops at Alpaca:\n• SPY 10 at $425.00: placed");
   });
 
   test("a second run keeps the stops instead of stacking new ones", async () => {
@@ -67,14 +79,14 @@ describe("stops at Alpaca", () => {
     const r = await runOnce(midSession, false, t.deps({ brain: { decide: async () => sell("SPY", 4) } }));
     if (r.status !== "done") throw new Error(r.status);
     expect(r.baton.ordersSubmitted[0]!.outcome).toBe("submitted (filled)");
-    expect(working(t.broker.load().orders)).toEqual(["GLD 5 @ 223.1", "SPY 6 @ 485"]);
+    expect(working(t.broker.load().orders)).toEqual(["GLD 5 @ 223.1", "SPY 6 @ 425"]);
   });
 
   test("selling a whole position leaves no stop behind (it could open a short)", async () => {
     const t = setup();
     await runOnce(opening, false, t.deps());
     await runOnce(midSession, false, t.deps({ brain: { decide: async () => sell("GLD", 5) } }));
-    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 485"]);
+    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 425"]);
     expect(t.broker.load().positions.GLD).toBeUndefined();
   });
 
@@ -82,11 +94,11 @@ describe("stops at Alpaca", () => {
     const t = setup();
     await runOnce(opening, false, t.deps());
     const s = t.broker.load();
-    t.broker.save({ ...s, prices: { ...s.prices, SPY: 470 } });
+    t.broker.save({ ...s, prices: { ...s.prices, SPY: 420 } });
     const r = await runOnce(midSession, false, t.deps({ brain: { decide: async () => hold } }));
     if (r.status !== "done") throw new Error(r.status);
     const spy = t.broker.load().orders.find((o) => o.clientOrderId === "2026-09-24-1540-SPY-stop")!;
-    expect(spy).toMatchObject({ status: "filled", filledQty: 10, filledAvgPrice: 470 });
+    expect(spy).toMatchObject({ status: "filled", filledQty: 10, filledAvgPrice: 420 });
     expect(r.baton.ordersSubmitted).toHaveLength(0); // no forced sell on top
     expect(working(t.broker.load().orders)).toEqual(["GLD 5 @ 223.1"]);
   });
@@ -100,7 +112,7 @@ describe("stops at Alpaca", () => {
     const r = await runOnce(midSession, false, t.deps({ brain: { decide: async () => hold } }));
     if (r.status !== "done") throw new Error(r.status);
     expect(r.baton.stops!.find((x) => x.symbol === "GLD")).toMatchObject({ outcome: "cancelled (canceled)" });
-    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 485"]);
+    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 425"]);
   });
 
   test("no stop is touched at the briefing or with the market closed", async () => {
@@ -115,6 +127,6 @@ describe("stops at Alpaca", () => {
     const t = setup({ seed: { positions: { SPY: { qty: 10, avgEntryPrice: 490 } } } });
     await runOnce(opening, false, t.deps({ brain: { decide: async () => hold } }));
     expect(trades(t.broker)).toHaveLength(0);
-    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 475.3"]);
+    expect(working(t.broker.load().orders)).toEqual(["SPY 10 @ 425"]); // 15% below the last price, 500, above the cost
   });
 });

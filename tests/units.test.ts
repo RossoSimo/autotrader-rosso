@@ -39,9 +39,11 @@ describe("cage", () => {
     expect(r.rejected[0]!.reason).toContain("more than 5 tickers");
   });
 
-  test("20% cap counts the existing position", () => {
-    const r = applyCage({ ...base, positions: [pos("SPY", 30, 500, 500)], proposed: [buy("SPY", 11)] });
+  test("the per-ticker cap counts the existing position: 20% for a single stock, none for the benchmark", () => {
+    const r = applyCage({ ...base, positions: [pos("AAPL", 90, 200, 200)], proposed: [buy("AAPL", 11)] });
     expect(r.rejected[0]!.reason).toContain("max 20.0%");
+    const index = applyCage({ ...base, positions: [pos("SPY", 100, 500, 500)], proposed: [buy("SPY", 60)] });
+    expect(index.admitted.map((a) => `${a.symbol} ${a.qty}`)).toEqual(["SPY 60"]);
   });
 
   test("price exactly at the stop triggers it; buying a stopped ticker is rejected", () => {
@@ -63,9 +65,12 @@ describe("cage", () => {
     expect(r.admitted[0]!.why).toContain("trimmed by the cage from 150 to 100");
   });
 
-  test("risk per trade rejects when not even one share fits", () => {
-    const r = applyCage({ ...base, account: { ...base.account, equity: 1000, lastEquity: 1000 }, distances: { SPY: 0.1 }, proposed: [buy("SPY", 1)] });
+  test("risk per trade rejects when not even one share fits; buying the benchmark is not a bet and is exempt", () => {
+    const account = { ...base.account, equity: 1000, lastEquity: 1000, cash: 1000 };
+    const r = applyCage({ ...base, account, distances: { QQQ: 0.1, SPY: 0.15 }, proposed: [buy("QQQ", 1)] });
     expect(r.rejected[0]!.reason).toContain("risk per trade");
+    const index = applyCage({ ...base, account, distances: { QQQ: 0.1, SPY: 0.15 }, proposed: [buy("SPY", 1)] });
+    expect(index.admitted).toHaveLength(1);
   });
 
   test("daily loss limit blocks buys but not sells or the stop loss", () => {

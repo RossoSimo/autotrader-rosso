@@ -99,17 +99,18 @@ describe("contract tests", () => {
     const t = setup({
       seed: {
         cash: 90_000,
-        positions: { SPY: { qty: 20, avgEntryPrice: 500 } },
-        prices: { SPY: 480, GLD: 230 },
+        // QQQ: the benchmark (SPY) has a fixed 15% backstop instead, so -4% would not touch it.
+        positions: { QQQ: { qty: 20, avgEntryPrice: 500 } },
+        prices: { QQQ: 480, GLD: 230 },
       },
-      answer: { orders: [], reasoning: "Hold everything. Nothing to do.", planNext: "Check SPY." },
+      answer: { orders: [], reasoning: "Hold everything. Nothing to do.", planNext: "Check QQQ." },
     });
     const r = await runOnce(opening, false, t.deps());
     expect(r.status).toBe("done");
     const orders = trades(t.broker);
     expect(orders).toHaveLength(1);
-    expect(orders[0]).toMatchObject({ symbol: "SPY", side: "sell", qty: 20, clientOrderId: "2026-09-24-1540-SPY-sell" });
-    expect(t.broker.load().positions.SPY).toBeUndefined();
+    expect(orders[0]).toMatchObject({ symbol: "QQQ", side: "sell", qty: 20, clientOrderId: "2026-09-24-1540-QQQ-sell" });
+    expect(t.broker.load().positions.QQQ).toBeUndefined();
     expect(t.notifier.messages.at(-1)).toContain("-4.0% from cost basis");
   });
 

@@ -10,6 +10,10 @@ export interface RunOutcome {
   reasoning: string;
   account: Account | null;
   benchmark?: Benchmark | null;
+  /** Why the cash sweep did not run, when it had cash to invest. */
+  notes?: string[];
+  cashTargetPct?: number;
+  cashWhy?: string;
   next: Slot;
 }
 
@@ -40,7 +44,9 @@ export function formatReport(o: RunOutcome): string {
     lines.push("Stops at Alpaca:");
     for (const s of o.stops) lines.push(`• ${s.symbol} ${s.qty} at ${usd(s.stopPrice)}: ${s.outcome}`);
   }
+  for (const n of o.notes ?? []) lines.push(n);
   lines.push(`Rationale: ${firstSentences(o.reasoning, 2)}`);
+  if (o.cashTargetPct) lines.push(`Cash target: ${o.cashTargetPct}%${o.cashWhy ? `. ${o.cashWhy}` : ""}`);
   if (o.account) {
     const pnl = dayPnl(o.account);
     const pnlPct = o.account.lastEquity ? (pnl / o.account.lastEquity) * 100 : 0;

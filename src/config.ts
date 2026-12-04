@@ -12,7 +12,32 @@ export const UNIVERSE = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "GLD", "TL
 export const BENCHMARK = "SPY";
 export const BENCHMARK_START = "2026-11-30";
 export const MAX_TICKERS = 5;
-export const MAX_WEIGHT = 0.2;
+/**
+ * Share of equity each ticker may reach. The benchmark has no cap: holding the index is the
+ * neutral position, not a bet. Other funds may lean further than single stocks.
+ */
+export const MAX_WEIGHTS: Record<(typeof UNIVERSE)[number], number> = {
+  SPY: 1,
+  QQQ: 0.4,
+  IWM: 0.25,
+  GLD: 0.25,
+  TLT: 0.25,
+  AAPL: 0.2,
+  MSFT: 0.2,
+  NVDA: 0.2,
+  TSLA: 0.2,
+};
+export function maxWeightOf(symbol: string): number {
+  return MAX_WEIGHTS[symbol as keyof typeof MAX_WEIGHTS] ?? 0;
+}
+/** New buys are accepted only at these runs; the others may only sell. One allocation decision a day. */
+export const BUY_SLOTS: readonly SlotName[] = ["opening"];
+/**
+ * Cash sweep: at a buy run, cash above max(the brain's cashTargetPct, CASH_BUFFER) of equity is put
+ * into the benchmark, if that is at least SWEEP_MIN of equity. Idle cash is a bet against the index.
+ */
+export const CASH_BUFFER = 0.02;
+export const SWEEP_MIN = 0.01;
 /** A buy may lose at most this share of equity if its stop fills; bigger buys are trimmed. */
 export const MAX_RISK_PER_TRADE = 0.01;
 /** Once the day's P&L (equity vs last close) is at or below minus this, no new buys until tomorrow. */
@@ -25,10 +50,17 @@ export const MAX_TRADES_PER_DAY = 6;
  * below the entry. Without enough bars the stop falls back to STOP_FALLBACK below the entry.
  */
 export const STOP_ATR_DAYS = 14;
-export const STOP_ATR_MULT = 2.5;
-export const STOP_MIN = 0.02;
-export const STOP_MAX = 0.1;
+export const STOP_ATR_MULT = 3;
+export const STOP_MIN = 0.04;
+export const STOP_MAX = 0.15;
 export const STOP_FALLBACK = 0.03;
+/**
+ * The benchmark's stop is a fixed crash backstop, not a volatility stop: a tight stop on the index
+ * is hit by ordinary swings and turns into selling low and buying back higher.
+ */
+export const BENCHMARK_STOP = 0.15;
+/** Daily bars fetched for the signals (a year of trading days and a margin); the stops use the last few. */
+export const SIGNAL_DAYS = 260;
 /** Headlines on the universe given to the brain: the last NEWS_HOURS, newest first, at most NEWS_MAX_ITEMS. */
 export const NEWS_HOURS = 24;
 export const NEWS_MAX_ITEMS = 20;

@@ -1,14 +1,16 @@
 import { readBaton, writeBaton } from "./baton";
 import { describeBenchmark, loadBenchmark, type Benchmark } from "./benchmark";
 import { applyCage } from "./cage";
-import { BENCHMARK, NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
+import { BENCHMARK, NEWS_HOURS, NEWS_MAX_ITEMS, SIGNAL_DAYS, UNIVERSE, type Paths } from "./config";
 import { acquireLock, reconcile, releaseLock, updateLock, type LockData } from "./lock";
 import type { Logger } from "./log";
 import { protectPositions, releaseStops } from "./protect";
 import { buildPrompt } from "./prompt";
 import { dayPnl, formatAlert, formatReport } from "./report";
 import { missedSlots, nextSlot, romeFireTime } from "./slots";
-import { planStops, stopDistance, type StopDistance } from "./stops";
+import { buildScorecard, type Scorecard } from "./scorecard";
+import { computeSignals } from "./signals";
+import { planStops, stopDistanceFor, type StopDistance } from "./stops";
 import {
   DuplicateOrderError,
   type Account,
@@ -134,9 +136,9 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   let bars: Record<string, Bar[]> = {};
   try {
-    bars = await broker.getDailyBars([...UNIVERSE], STOP_ATR_DAYS + 1);
+    bars = await broker.getDailyBars([...UNIVERSE], SIGNAL_DAYS);
   } catch (e) {
-    log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance`);
+    log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance and the brain gets no signals`);
   }
   let news: NewsItem[] | null = null;
   try {
@@ -152,13 +154,20 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not compute the benchmark (${errMsg(e)}); the brain decides without it`);
   }
-  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
+  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistanceFor(s, bars[s])]));
+  const signals = Object.keys(bars).length ? computeSignals(bars, UNIVERSE) : null;
+  let scorecard: Scorecard | null = null;
+  try {
+    scorecard = buildScorecard(paths.historyDir, prices, BENCHMARK);
+  } catch (e) {
+    log.warn(`could not build the scorecard of past decisions (${errMsg(e)})`);
+  }
   const stopPlans = planStops(positions, openOrders, distances);
 
   // Step 4: the brain.
   let decision: Decision;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark, signals, scorecard }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
   } catch (e) {
     await alert([`Brain error: ${errMsg(e)}. Proceeding with no proposed orders; cage rules (stop loss) still apply.`]);
@@ -174,7 +183,9 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   const cage = applyCage({
     proposed: decision.orders, runId, slotName: slot.name, marketOpen: clock.isOpen, account, positions, recentOrders, prices,
     stops: stopPrices, distances: Object.fromEntries(Object.entries(distances).map(([sym, x]) => [sym, x.distance])),
+    cashTargetPct: decision.cashTargetPct,
   });
+  for (const n of cage.notes) log.info(n);
   const rejected = cage.rejected.map((r) => ({ symbol: r.order.symbol, side: r.order.side, qty: r.order.qty, reason: r.reason }));
   for (const r of rejected) log.warn(`REJECTED ${r.side} ${r.qty} ${r.symbol}: ${r.reason}`);
 
@@ -183,7 +194,14 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   let unresolved = false;
   for (const o of cage.admitted) {
     const id = clientOrderId(runId, o.symbol, o.side);
-    const rec: BatonOrder = { clientOrderId: id, symbol: o.symbol, side: o.side, qty: o.qty, why: o.why, outcome: "" };
+    const rec: BatonOrder = {
+      clientOrderId: id, symbol: o.symbol, side: o.side, qty: o.qty, why: o.why, outcome: "",
+      ...(prices[o.symbol] ? { price: prices[o.symbol] } : {}),
+      ...(o.forced ? { forced: true } : {}),
+      ...(o.horizonDays ? { horizonDays: o.horizonDays } : {}),
+      ...(o.invalidation ? { invalidation: o.invalidation } : {}),
+      ...(o.confidence ? { confidence: o.confidence } : {}),
+    };
     submitted.push(rec);
     let placed: BrokerOrder | undefined;
     try {
@@ -217,7 +235,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
       updateLock(paths.lock, lock);
       placed = await broker.submitOrder({ symbol: o.symbol, side: o.side, qty: o.qty, clientOrderId: id });
       rec.outcome = `submitted (${placed.status})`;
-      log.info(`SUBMITTED ${id} ${o.side} ${o.qty} ${o.symbol}${o.forced ? " [forced stop loss]" : ""}: ${placed.status}`);
+      log.info(`SUBMITTED ${id} ${o.side} ${o.qty} ${o.symbol}${o.forced ? " [forced by the cage]" : ""}: ${placed.status}`);
     } catch (e) {
       if (e instanceof DuplicateOrderError) {
         rec.outcome = "rejected by Alpaca as duplicate id, not resent";
@@ -259,7 +277,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark }, alerts, unresolved, stops);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK], notes: cage.notes }, alerts, unresolved, stops);
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -281,7 +299,7 @@ async function finish(
   decision: Decision,
   submitted: BatonOrder[],
   rejected: Baton["ordersRejected"],
-  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null } | null,
+  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null; benchmarkPrice?: number; notes?: string[] } | null,
   alerts: string[],
   keepLock = false,
   stops: BatonStop[] = [],
@@ -301,6 +319,8 @@ async function finish(
     ordersRejected: rejected,
     stops,
     alerts,
+    ...(snap?.benchmarkPrice ? { benchmarkPrice: snap.benchmarkPrice } : {}),
+    ...(decision.cashTargetPct !== undefined ? { cashTargetPct: decision.cashTargetPct, cashWhy: decision.cashWhy ?? "" } : {}),
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }
       : { equity: 0, cash: 0, dayPnl: 0, positions: ["unknown: broker unavailable"] },
@@ -311,7 +331,7 @@ async function finish(
   d.log.info(`baton written: ${baton.summary}`);
 
   // Step 8: report, then release.
-  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, next: nextSlot(slot) });
+  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, notes: snap?.notes ?? [], cashTargetPct: decision.cashTargetPct, cashWhy: decision.cashWhy, next: nextSlot(slot) });
   if (!(await d.notifier.send(report))) d.log.warn("end-of-run report could not be delivered to Telegram");
   if (keepLock) d.log.warn("lock kept on purpose: the next run will reconcile the UNKNOWN orders");
   else releaseLock(d.paths.lock);
