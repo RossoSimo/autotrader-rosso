@@ -145,6 +145,8 @@ export interface Baton {
   /** Missing in batons written before stops were held at Alpaca. */
   stops?: BatonStop[];
   alerts: string[];
+  /** Set while the brain fails run after run: the id of the first failing run. */
+  brainDownSince?: string;
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
 }
 

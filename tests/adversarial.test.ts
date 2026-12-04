@@ -247,6 +247,26 @@ describe("4. the model answers badly (real ClaudeBrain parsing, stand-in claude 
     expect(r.status).toBe("done");
     expect(t.notifier.messages.some((m) => m.includes("Brain error: claude exited with code 1"))).toBe(true);
   });
+
+  test("claude logged out: the alert says so, and a second failure in a row escalates", async () => {
+    const t = setup();
+    const out = JSON.stringify({
+      type: "result", subtype: "success", is_error: true, total_cost_usd: 0,
+      usage: { input_tokens: 0, output_tokens: 0 }, result: "Invalid API key · Please run /login",
+    });
+    const brain = brainSaying(out, 1);
+    const first = await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
+    expect(first.status === "done" && first.baton.brainDownSince).toBe("2026-09-24-1540");
+    expect(t.notifier.messages.some((m) => m.includes("looks logged out") && m.includes("Please run /login"))).toBe(true);
+    expect(t.notifier.messages.some((m) => m.includes("🛑"))).toBe(false);
+
+    const second = await runOnce(makeSlot("2026-09-24", "18:30"), false, t.deps({ brain }));
+    expect(second.status === "done" && second.baton.brainDownSince).toBe("2026-09-24-1540");
+    expect(t.notifier.messages.some((m) => m.includes("🛑") && m.includes("since 2026-09-24-1540"))).toBe(true);
+
+    const healed = await runOnce(makeSlot("2026-09-24", "21:40"), false, t.deps());
+    expect(healed.status === "done" && healed.baton.brainDownSince).toBeUndefined();
+  });
 });
 
 describe("5. killed while writing state/baton.json", () => {
