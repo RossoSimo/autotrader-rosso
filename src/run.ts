@@ -149,7 +149,9 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   const newsSymbols = screened ? screened.shortlist.map((e) => e.symbol) : [...new Set([...heldSymbols, "SPY", "QQQ"])];
   let news: NewsItem[] | null = null;
   try {
-    news = await broker.getNews(newsSymbols, new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
+    // Nothing to ask about (no shortlist): an empty symbol list would be a request for all news.
+    if (!newsSymbols.length) news = [];
+    else news = await broker.getNews(newsSymbols, new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
     log.info(`${news.length} headline(s) in the last ${NEWS_HOURS}h`);
   } catch (e) {
     log.warn(`could not fetch news (${errMsg(e)}); the brain decides without headlines`);

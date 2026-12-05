@@ -72,9 +72,15 @@ test("rows are sorted by momentum rank, unknown ranks last", () => {
 });
 
 function promptCtx(held: string[], withScreen: boolean): PromptContext {
+  // Every figure filled, one decimal and a minus sign now and then, as the real signals are.
   const tickers = UNIVERSE.map((s, i) =>
-    sig(s, { momentum12_1Pct: i, vsBenchmark3mPts: i, momentumRank: UNIVERSE.length - i, trend: "up", return1mPct: 1.5, vsSma200Pct: 10, volatility20dPct: 20 }));
-  const prices = Object.fromEntries([...UNIVERSE, "ZZZZ"].map((s) => [s, 123.45]));
+    sig(s, {
+      momentum12_1Pct: i + 0.5, vsBenchmark3mPts: i - 12.3, momentumRank: UNIVERSE.length - i, trend: "up",
+      return1mPct: -1.5 - i / 10, return3mPct: 12.3 + i / 10, return6mPct: -12.3 - i / 10, return12mPct: 45.6 + i / 10,
+      vsSma50Pct: -3.4 - i / 10, vsSma200Pct: 10.2 + i / 10, volatility20dPct: 20.5 + i / 10, belowYearHighPct: 12.3 + i / 10,
+      vsBenchmark6mPts: -5.6 - i / 10,
+    }));
+  const prices = Object.fromEntries([...UNIVERSE, "ZZZZ"].map((s, i) => [s, 1234.56 - i]));
   const positions = held.map((symbol) => ({ symbol, qty: 1, avgEntryPrice: 100, currentPrice: 123.45, marketValue: 123.45 }));
   const distances = Object.fromEntries([...UNIVERSE, "ZZZZ"].map((s) => [s, { basis: "stop 8% below price" }])) as any;
   return {
@@ -91,14 +97,23 @@ test("every universe ticker has a row; only shortlisted and held get full detail
   const text = buildPrompt(c);
   const table = text.slice(text.indexOf("## universeTable"), text.indexOf("## shortlist")).split("\n");
   for (const s of UNIVERSE) expect(table.some((l) => l.startsWith(`${s} `))).toBe(true);
-  const lines = text.slice(text.indexOf("## shortlist")).split("\n").slice(1).filter(Boolean);
+  const [header, ...lines] = text.slice(text.indexOf("## shortlist")).split("\n").slice(1).filter(Boolean);
+  expect(header).toStartWith("columns: [");
   expect(lines).toHaveLength(c.screened!.shortlist.length);
   expect(lines.length).toBeGreaterThanOrEqual(SHORTLIST_SIZE);
   const listed = new Set(c.screened!.shortlist.map((e) => e.symbol));
   const outside = UNIVERSE.find((s) => !listed.has(s))!;
-  expect(lines.some((l) => l.includes(`"symbol":"${outside}"`))).toBe(false);
-  expect(lines.filter((l) => l.includes("momentum12_1Pct")).length).toBe(lines.length - 1); // ZZZZ has no signals
-  expect(lines.find((l) => l.includes('"symbol":"ZZZZ"'))).toContain('"stopDistanceForNewBuys":"stop 8% below price"');
+  expect(lines.some((l) => l.startsWith(`["${outside}",`))).toBe(false);
+  const zzzz = JSON.parse(lines.find((l) => l.startsWith('["ZZZZ",'))!);
+  const columns = JSON.parse(header!.slice("columns: ".length)) as string[];
+  const at = (row: unknown[], col: string) => row[columns.indexOf(col)];
+  expect(at(zzzz, "stopDistanceForNewBuys")).toBe("stop 8% below price");
+  expect(at(zzzz, "momentum12_1Pct")).toBeNull(); // ZZZZ has no signals
+  const first = JSON.parse(lines[0]!);
+  expect(first).toHaveLength(columns.length);
+  expect(at(first, "why")).toBe("top score");
+  expect(at(first, "momentum12_1Pct")).toBe(68.5);
+  expect(at(first, "price")).toBe(1166.56);
 });
 
 test("the new sections stay under 12,000 characters for 69 tickers and 23 shortlisted", () => {
@@ -113,7 +128,7 @@ test("without daily bars the prompt still builds and says the whole universe is 
   const text = buildPrompt(promptCtx(["SPY"], false));
   expect(text).toContain("unavailable this run (no daily bars); every ticker in the universe is still allowed: " + UNIVERSE.join(" "));
   expect(text).toContain("held tickers only");
-  expect(text).toContain('{"symbol":"SPY","why":"held","price":123.45,"stopDistanceForNewBuys":"stop 8% below price"}');
+  expect(text).toContain('{"symbol":"SPY","why":"held","price":1234.56,"stopDistanceForNewBuys":"stop 8% below price"}');
 });
 
 test("the rules state the sector cap and that the shortlist is not a limit", () => {

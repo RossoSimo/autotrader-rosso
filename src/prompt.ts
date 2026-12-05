@@ -59,7 +59,13 @@ export function formatUniverseTable(rows: UniverseRow[]): string {
   ].join("\n");
 }
 
-/** Full detail, one compact JSON line each, for the shortlist (or just the held tickers when there is no screen). */
+const SHORTLIST_SIGNALS = [
+  "return1mPct", "return3mPct", "return6mPct", "return12mPct", "momentum12_1Pct", "momentumRank", "vsSma50Pct", "vsSma200Pct", "trend",
+  "volatility20dPct", "belowYearHighPct", "vsBenchmark3mPts", "vsBenchmark6mPts",
+] as const satisfies readonly (keyof TickerSignals)[];
+const SHORTLIST_COLUMNS = ["symbol", "why", "score", ...SHORTLIST_SIGNALS, "price", "stopDistanceForNewBuys"];
+
+/** Full detail, a column header then one compact JSON line each, for the shortlist (or just the held tickers when there is no screen). */
 export function formatShortlist(c: PromptContext): string {
   const stop = (symbol: string) => c.distances[symbol]?.basis ?? null;
   if (!c.screened) {
@@ -69,19 +75,17 @@ export function formatShortlist(c: PromptContext): string {
         JSON.stringify({ symbol: p.symbol, why: "held", price: c.prices[p.symbol] ?? null, stopDistanceForNewBuys: stop(p.symbol) })),
     ].join("\n");
   }
-  return c.screened.shortlist
-    .map((e) => {
-      const signals = c.signals?.tickers.find((t) => t.symbol === e.symbol);
-      return JSON.stringify({
-        symbol: e.symbol, why: e.why, score: e.score, ...signals, price: c.prices[e.symbol] ?? null, stopDistanceForNewBuys: stop(e.symbol),
-      });
-    })
-    .join("\n");
+  // The column names once, then one JSON array per ticker (null = not known): the same figures in a third of the space.
+  const rows = c.screened.shortlist.map((e) => {
+    const t = c.signals?.tickers.find((x) => x.symbol === e.symbol);
+    return JSON.stringify([e.symbol, e.why, e.score, ...SHORTLIST_SIGNALS.map((k) => t?.[k] ?? null), c.prices[e.symbol] ?? null, stop(e.symbol)]);
+  });
+  return [`columns: ${JSON.stringify(SHORTLIST_COLUMNS)}`, ...rows].join("\n");
 }
 
 export function buildPrompt(c: PromptContext): string {
   const newsSymbols = new Set<string>(
-    c.screened ? [...c.screened.shortlist.map((e) => e.symbol), ...c.positions.map((p) => p.symbol)] : UNIVERSE,
+    c.screened ? [...c.screened.shortlist.map((e) => e.symbol), ...c.positions.map((p) => p.symbol)] : [...UNIVERSE, ...c.positions.map((p) => p.symbol)],
   );
   const equity = c.account.equity;
   const state = {

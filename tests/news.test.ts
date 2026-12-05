@@ -88,6 +88,42 @@ describe("news", () => {
     expect(r.prompts[0]).not.toContain("Chip headline");
   });
 
+  test("without bars, a held ticker outside the universe keeps its news tag", async () => {
+    const news = [item("2026-09-24T12:00:00Z", ["ZZZZ", "XYZ"], "Held-but-unlisted headline")];
+    const t = setup({ seed: { news, prices: { SPY: 500, QQQ: 430, ZZZZ: 50 }, positions: { ZZZZ: { qty: 10, avgEntryPrice: 50 } } } });
+    const broker = Object.assign(Object.create(t.broker), { getDailyBars: async () => { throw new Error("down"); } });
+    const r = recordingBrain();
+    await runOnce(opening, false, t.deps({ brain: r.brain, broker }));
+    const state = JSON.parse(r.prompts[0]!.slice(r.prompts[0]!.indexOf("{"), r.prompts[0]!.indexOf("\n\n## universeTable")));
+    expect(state.news).toHaveLength(1);
+    expect(state.news[0].symbols).toEqual(["ZZZZ"]);
+  });
+
+  test("an empty shortlist does not ask the broker for news at all", async () => {
+    // Five bars give no signals, so nothing is shortlisted and nothing is held.
+    const bars = { SPY: Array.from({ length: 5 }, (_, i) => ({ date: `d${i}`, high: 100, low: 100, close: 100 })) };
+    const t = setup({ seed: { bars } });
+    let asked = 0;
+    const broker = Object.assign(Object.create(t.broker), { getNews: async () => (asked++, []) });
+    const r = recordingBrain();
+    const res = await runOnce(opening, false, t.deps({ brain: r.brain, broker }));
+    expect(res.status).toBe("done");
+    expect(asked).toBe(0);
+    expect(r.prompts[0]).toContain('"news": []');
+  });
+
+  test("a held ticker outside the universe is still protected by a stop and shown to the brain as held", async () => {
+    const bars = { ZZZZ: Array.from({ length: 260 }, (_, i) => ({ date: `d${String(i).padStart(4, "0")}`, high: 51, low: 49, close: 50 })) };
+    const t = setup({ seed: { prices: { SPY: 500, QQQ: 430, ZZZZ: 50 }, positions: { ZZZZ: { qty: 10, avgEntryPrice: 50 } }, bars } });
+    const r = recordingBrain();
+    const res = await runOnce(opening, false, t.deps({ brain: r.brain }));
+    expect(res.status).toBe("done");
+    const stops = t.broker.load().orders.filter((o) => o.type === "stop" && o.status === "new");
+    expect(stops.map((o) => `${o.symbol} ${o.qty}`)).toEqual(["ZZZZ 10"]);
+    expect(r.prompts[0]).toContain('"symbol": "ZZZZ"');
+    expect(r.prompts[0]).toContain('["ZZZZ","held"');
+  });
+
   test("the report and the baton name the shortlist", async () => {
     const t = setup({ seed: { bars: risingBars(), positions: { GLD: { qty: 5, avgEntryPrice: 230 } } } });
     const r = await runOnce(opening, false, t.deps());

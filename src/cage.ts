@@ -118,9 +118,10 @@ export function applyCage(input: CageInput): CageResult {
   };
   for (let o of ordered) {
     // Each trim replaces the previous note: the why tells the rule that bit last.
-    const proposedWhy = o.why;
+    // A rejection reports the order as the brain proposed it, not as an earlier trim left it.
+    const proposed = o;
     const trim = (qty: number, rule: string) => {
-      o = { ...o, qty, why: `${proposedWhy} (trimmed by the cage from ${o.qty} to ${qty} shares: ${rule})` };
+      o = { ...o, qty, why: `${proposed.why} (trimmed by the cage from ${proposed.qty} to ${qty} shares: ${rule})` };
     };
     // Buys must be in the universe; a held ticker can always be sold, so editing the list never traps a position.
     if (!UNIVERSE.includes(o.symbol) && !(o.side === "sell" && pos.has(o.symbol))) {
@@ -181,7 +182,7 @@ export function applyCage(input: CageInput): CageResult {
     const tickerValue = (pos.get(o.symbol)?.marketValue ?? 0) + pendingQty(o.symbol, "buy") * price;
     const tickerQty = Math.floor((MAX_WEIGHT * account.equity - tickerValue) / price);
     if (tickerQty < 1) {
-      reject(o, `${o.symbol} would be ${pct((tickerValue + o.qty * price) / account.equity)} of the account (max ${pct(MAX_WEIGHT)})`);
+      reject(proposed, `${o.symbol} would be ${pct((tickerValue + o.qty * price) / account.equity)} of the account (max ${pct(MAX_WEIGHT)})`);
       continue;
     }
     if (o.qty > tickerQty) trim(tickerQty, `at most ${pct(MAX_WEIGHT)} of the account per ticker`);
@@ -190,14 +191,14 @@ export function applyCage(input: CageInput): CageResult {
     const inSector = sectorValue(sector);
     const sectorQty = Math.floor((MAX_SECTOR_WEIGHT * account.equity - inSector) / price);
     if (sectorQty < 1) {
-      reject(o, `${sector} would be ${pct((inSector + o.qty * price) / account.equity)} of the account (max ${pct(MAX_SECTOR_WEIGHT)} per sector)`);
+      reject(proposed, `${sector} would be ${pct((inSector + o.qty * price) / account.equity)} of the account (max ${pct(MAX_SECTOR_WEIGHT)} per sector)`);
       continue;
     }
     if (o.qty > sectorQty) trim(sectorQty, `at most ${pct(MAX_SECTOR_WEIGHT)} of the account per sector`);
 
     const cost = o.qty * price;
     if (cost > cashLeft) {
-      reject(o, `no leverage: costs ${usd(cost)} but only ${usd(Math.max(cashLeft, 0))} cash available`);
+      reject(proposed, `no leverage: costs ${usd(cost)} but only ${usd(Math.max(cashLeft, 0))} cash available`);
       continue;
     }
     const fullyClosed = new Set(
@@ -209,7 +210,7 @@ export function applyCage(input: CageInput): CageResult {
       ...admitted.filter((a) => a.side === "buy").map((a) => a.symbol),
     ]);
     if (!tickers.has(o.symbol) && tickers.size >= MAX_TICKERS) {
-      reject(o, `would hold more than ${MAX_TICKERS} tickers`);
+      reject(proposed, `would hold more than ${MAX_TICKERS} tickers`);
       continue;
     }
     cashLeft -= cost;

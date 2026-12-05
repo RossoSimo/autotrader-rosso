@@ -76,12 +76,30 @@ describe("cage", () => {
     expect(r.rejected[0]!.reason).toContain("max 35.0% per sector");
   });
 
-  test("when both caps bite, the why names the sector cap, trimmed from the ticker-trimmed qty", () => {
+  test("when both caps bite, the why names the sector cap, trimmed from the brain's proposed qty", () => {
     // AMD 5% held; ticker room 10k -> 100 shares; technology at 33% -> room 2k -> 20 shares.
     const positions = [pos("AMD", 50, 100, 100), pos("NVDA", 140, 100, 100), pos("XLK", 70, 200, 200)];
     const r = applyCage({ ...tech, positions, proposed: [buy("AMD", 150)] });
     expect(r.admitted).toEqual([expect.objectContaining({ symbol: "AMD", qty: 20 })]);
-    expect(r.admitted[0]!.why).toContain("trimmed by the cage from 100 to 20 shares: at most 35.0% of the account per sector");
+    expect(r.admitted[0]!.why).toContain("trimmed by the cage from 150 to 20 shares: at most 35.0% of the account per sector");
+  });
+
+  test("two trims in a row: the note says from the proposed qty to the final one", () => {
+    // NVDA $100, 5% stop: brain 300 -> risk 200 -> ticker 150 (15% of 100k) -> sector 26 (technology holds $32.4k, room $2.6k).
+    const positions = [pos("XLK", 162, 200, 200)];
+    const prices = { ...base.prices, XLK: 200, NVDA: 100 };
+    const r = applyCage({ ...base, prices, distances: { NVDA: 0.05 }, positions, proposed: [buy("NVDA", 300)] });
+    expect(r.admitted).toEqual([expect.objectContaining({ symbol: "NVDA", qty: 26 })]);
+    expect(r.admitted[0]!.why).toBe("x (trimmed by the cage from 300 to 26 shares: at most 35.0% of the account per sector)");
+  });
+
+  test("a trimmed buy that is then rejected is reported as the brain proposed it", () => {
+    // Risk trims 150 -> 100 shares ($10k), but only $5k cash is left.
+    const r = applyCage({ ...base, account: { ...base.account, cash: 5000 }, distances: { NVDA: 0.1 }, proposed: [buy("NVDA", 150)] });
+    expect(r.admitted).toHaveLength(0);
+    expect(r.rejected[0]!.reason).toContain("no leverage");
+    expect(r.rejected[0]!.order.qty).toBe(150);
+    expect(r.rejected[0]!.order.why).toBe("x");
   });
 
   test("a sell earlier in the run frees sector room for a buy", () => {
