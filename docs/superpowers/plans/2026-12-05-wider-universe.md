@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Widen the trading universe from 9 to 72 sector-tagged tickers. The brain sees a compact row for each ticker and full detail for a shortlist screened in code. The cage gains a per-sector cap and new limits.
+**Goal:** Widen the trading universe from 9 to 69 sector-tagged tickers. The brain sees a compact row for each ticker and full detail for a shortlist screened in code. The cage gains a per-sector cap and new limits.
 
 **Architecture:** `config.ts` holds a `{symbol, sector}` table from which `UNIVERSE` is derived. A new pure `screen.ts` turns signals into compact rows plus a shortlist. `prompt.ts` writes both compactly, `run.ts` fetches news for the shortlist, and `cage.ts` trims buys to the ticker and sector caps.
 
@@ -47,7 +47,7 @@
 - [ ] **Step 1: Write failing tests in `tests/universe.test.ts`**
 
 ```ts
-test("the universe has 72 unique tickers, each with a sector", () => {
+test("the universe has 69 unique tickers, each with a sector", () => {
   expect(UNIVERSE).toHaveLength(69);
   expect(new Set(UNIVERSE).size).toBe(69);
   for (const t of UNIVERSE_TABLE) expect(t.symbol).toMatch(/^[A-Z]{1,5}$/); // no BRK.B-style dots

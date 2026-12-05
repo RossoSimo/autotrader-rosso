@@ -118,7 +118,7 @@ How the sector cap works:
 
 ### Dashboard
 
-The rules panel shows the universe as a count with the sectors and their tickers in a collapsible list, instead of one 72-symbol line. Positions show their sector. The new limits (sector cap) appear with the others.
+The rules panel shows the universe as a count with the sectors and their tickers in a collapsible list, instead of one 69-symbol line. Positions show their sector. The new limits (sector cap) appear with the others.
 
 ### Tests
 
