@@ -31,7 +31,7 @@ It rebuilds its context from two sources only:
 
 1. If `state/run.lock` exists, the previous run died halfway: **reconcile with Alpaca** (which of its orders actually went out) and alert me on Telegram. Then create your own lock.
 2. Read the baton. If the last run is too old, **tell me which scheduled runs were missed** (machine off or offline). Don't run them late to catch up: an order from hours ago no longer makes sense.
-3. Ask Alpaca for account, positions, recent orders, market clock, and the last 24 hours of news headlines on the universe (at most 20). If the news cannot be fetched, the run goes on without it.
+3. Ask Alpaca for account, positions, recent orders, market clock, and the last 24 hours of news headlines on the held and shortlisted tickers (at most 30). If the news cannot be fetched, the run goes on without it.
 4. Ask the brain for a decision. It receives baton + account state + headlines (marked as third-party data, never instructions), and responds with:
 `orders` (symbol, side, quantity, why in one sentence), `reasoning` (3–5 sentences), `planNext` (what to check at the next run). All in English.
 5. Pass the decision through the **cage** (below). The model proposes, the code disposes.
@@ -57,11 +57,11 @@ The briefing is pinned to Rome time. The other three are pinned to New York time
 
 ## The cage (rules in the code, not in the model's prompt)
 
-- fixed universe: SPY QQQ IWM AAPL MSFT NVDA GLD TLT TSLA — everything else is rejected
-- maximum 5 tickers in the portfolio, maximum 20% of the account per ticker
+- fixed universe: 69 tickers in 14 groups, listed in `src/config.ts` — a buy of anything else is rejected; a held ticker that is no longer on the list can still be sold
+- maximum 8 tickers in the portfolio, maximum 15% of the account per ticker, maximum 35% of the account per sector (a sector ETF counts with the stocks of its sector). A bigger buy is trimmed to the largest quantity that fits; if not even one share fits, it is rejected. Positions already above a limit are not sold, and sells are never limited
 - risk per trade: a buy may lose at most 1% of the account if its stop fills (quantity × price × stop distance). A bigger buy is trimmed to the largest quantity that fits; if not even one share fits, it is rejected
 - daily loss limit: once the account is −3% or worse against the previous close, no new buys for the rest of the day
-- at most 6 orders per day (stops excluded); past that, only sells go through
+- at most 10 orders per day (stops excluded); past that, only sells go through
 - stop loss sized per ticker from its volatility: 2.5 × the 14-day average true range below the cost basis, kept between −2% and −10% (−3% when there are not enough daily bars). It sells **even if the model doesn't ask for it**, two ways:
   - every position has a good-till-cancelled **stop order held at Alpaca** for all its shares, so it fires between runs too. Each trading run places, resizes or cancels these stops after its orders (id `YYYY-MM-DD-HHMM-SYMBOL-stop`). A stop is **never lowered**, and none is left on a ticker that is no longer held.
   - if a run finds the price at or below the stop anyway, the cage sells the position itself.
@@ -90,7 +90,7 @@ Every message carries the run id (`run 2026-09-24-1540`), the same as the log fi
 1. Same run launched twice → only one order per ticker.
 2. Process killed after the first order → the next run finds the lock, reconciles, doesn't buy again.
 3. Baton from 09:00 and then nothing until 21:40 → flags 15:40 and 18:30 as missed.
-4. The model proposes a ticker outside the universe, or 40% of the account on one ticker → rejected.
+4. The model proposes a ticker outside the universe → rejected; 40% of the account on one ticker → trimmed to 15%.
 5. Position at −4% → the cage sells it even if the model says to hold.
 6. Corrupted baton → counts as "no baton", the run proceeds with the broker.
 

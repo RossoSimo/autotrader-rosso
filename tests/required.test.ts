@@ -70,7 +70,7 @@ describe("contract tests", () => {
     expect(alert).toContain("Missed 2 scheduled run(s)");
   });
 
-  test("4. ticker outside the universe, or 40% of the account on one ticker -> rejected", async () => {
+  test("4. ticker outside the universe rejected, 40% on one ticker trimmed", async () => {
     const t = setup({
       answer: {
         orders: [
@@ -78,20 +78,25 @@ describe("contract tests", () => {
           { symbol: "NVDA", side: "buy", qty: 334, why: "Way too big (40%)." },
           { symbol: "AAPL", side: "buy", qty: 10, why: "Fine." },
         ],
-        reasoning: "Testing the cage. Two of these must fail.",
+        reasoning: "Testing the cage. One of these must fail, one must shrink.",
         planNext: "Nothing.",
       },
     });
     const r = await runOnce(opening, false, t.deps());
     expect(r.status).toBe("done");
     if (r.status !== "done") return;
-    const reasons = Object.fromEntries(r.baton.ordersRejected.map((x) => [x.symbol, x.reason]));
-    expect(reasons.XYZ).toContain("not in the allowed universe");
-    expect(reasons.NVDA).toContain("max 15.0%");
-    expect(trades(t.broker).map((o) => o.symbol)).toEqual(["AAPL"]);
+    expect(r.baton.ordersRejected.map((x) => x.symbol)).toEqual(["XYZ"]);
+    expect(r.baton.ordersRejected[0]!.reason).toContain("not in the allowed universe");
+    const nvda = r.baton.ordersSubmitted.find((o) => o.symbol === "NVDA")!;
+    expect(nvda.why).toContain("trimmed by the cage");
+    expect(nvda.why).toContain("at most 15.0% of the account per ticker");
+    expect(nvda.qty).toBeGreaterThan(0);
+    expect(nvda.qty * 120).toBeLessThanOrEqual(0.15 * 100_000);
+    expect(trades(t.broker).map((o) => o.symbol)).toEqual(["NVDA", "AAPL"]);
     const report = t.notifier.messages.at(-1)!;
     expect(report).toContain("XYZ: XYZ is not in the allowed universe");
-    expect(report).toContain("NVDA: NVDA would be");
+    expect(report).toContain(`BUY ${nvda.qty} NVDA`);
+    expect(report).toContain("trimmed by the cage");
     expect(t.readLog()).toContain("REJECTED buy 10 XYZ");
   });
 

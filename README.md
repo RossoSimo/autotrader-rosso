@@ -55,7 +55,7 @@ The model proposes; the code disposes. These rules live in the code, not in the 
 
 - **Paper only.** The Alpaca paper endpoint is hard-coded, and a live endpoint makes the program refuse to start.
 - **Never the same order twice.** Each order has a deterministic id (`2026-09-24-1540-SPY-buy`), and a run that died halfway is reconciled before anything new is sent.
-- **The cage.** A fixed universe of 9 tickers, at most 5 positions and 20% of equity each, at most 1% of equity at risk per trade, no new buys after a −3% day, at most 6 orders a day, no shorts, no leverage.
+- **The cage.** A fixed universe of 69 tickers in 14 groups, listed in `src/config.ts`. At most 8 positions, 15% of equity each and 35% per sector (bigger buys are trimmed to fit), at most 1% of equity at risk per trade, no new buys after a −3% day, at most 10 orders a day, no shorts, no leverage. A held ticker that leaves the list can still be sold.
 - **Stops held at Alpaca.** Every position has a good-till-cancelled stop sized from its volatility (3 × ATR, between 4% and 15%) below the higher of cost and the last price, so it trails a winner up. It is never lowered, and fires between runs too.
 - **Secrets never leak.** Keys live in the git-ignored `secrets.ts` and are redacted from logs, messages and the dashboard.
 
