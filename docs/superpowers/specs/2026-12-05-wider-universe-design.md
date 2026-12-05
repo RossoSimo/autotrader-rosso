@@ -67,7 +67,7 @@ Starting list (my call; the owner edits it by hand from time to time):
 | utilities | XLU |
 | real estate | XLRE |
 
-That's 72 tickers. BRK.B is left out on purpose: the dot in its symbol is a needless risk in order ids and URLs.
+That's 69 tickers. BRK.B is left out on purpose: the dot in its symbol is a needless risk in order ids and URLs.
 
 ### The screen (`src/screen.ts`, new)
 
@@ -82,12 +82,12 @@ A pure function from the signals (`computeSignals` already handles any universe)
 
 - A `universeTable` section: the compact rows, sorted by momentum rank, written as a small header line plus one line per ticker (not pretty-printed JSON, which would triple its size).
 - `shortlist`: the full `TickerSignals`, stop distance for a new buy and latest price for each shortlisted or held ticker, with its score and the reason it's there (`top score` / `held`).
-- The rules text lists the cage limits including the sector cap. It no longer spells out all 72 symbols; it says "any ticker in universeTable".
+- The rules text lists the cage limits including the sector cap. It no longer spells out all 69 symbols; it says "any ticker in universeTable".
 - One sentence telling the brain that the shortlist is where the screen points, not a limit: it may buy any ticker in the table, and should say why when it goes outside the shortlist.
 
 ### News
 
-Headlines are fetched for held + shortlist tickers only, not all 72. `NEWS_MAX_ITEMS` goes from 20 to 30. The filter on headline symbols in `prompt.ts` uses that same set. In `run.ts` the news fetch moves after the signals, since it needs the shortlist.
+Headlines are fetched for held + shortlist tickers only, not all 69. `NEWS_MAX_ITEMS` goes from 20 to 30. The filter on headline symbols in `prompt.ts` uses that same set. In `run.ts` the news fetch moves after the signals, since it needs the shortlist.
 
 *(My call)* When bars fail and no shortlist can be built, news is fetched for the held tickers plus SPY and QQQ, so the brain still sees the market's headlines.
 
@@ -113,7 +113,7 @@ How the sector cap works:
 
 ### Data fetching (`src/run.ts`)
 
-- Latest prices and a year of daily bars for all 72 tickers, as today but with the bigger list. Stop distances are computed for all of them, so the cage can size a buy outside the shortlist.
+- Latest prices and a year of daily bars for all 69 tickers, as today but with the bigger list. Stop distances are computed for all of them, so the cage can size a buy outside the shortlist.
 - The latest-price call (IEX) can miss thinly traded names. A ticker with no price can't be bought this run (the cage already rejects a buy without a price), and its row shows no price.
 
 ### Dashboard
@@ -126,8 +126,8 @@ The rules panel shows the universe as a count with the sectors and their tickers
 - The cage: a sector-cap trim, a reject when nothing fits, ETF and stock sharing a sector, sells not limited, existing overweight not force-sold.
 - The prompt: every universe ticker appears in the table, only shortlisted and held tickers get full detail, and a size guard.
 
-*(My call)* The new sections, `universeTable` and `shortlist`, are written compactly (one line per ticker, no pretty-printed JSON). The size guard covers those two sections together: under 12k characters for 72 tickers and a shortlist of 15 plus 8 held, with fixture data. The rest of the state (account, positions, news) keeps its current format; news is bounded by `NEWS_MAX_ITEMS` and the 300-character summaries.
-- The fake broker fixtures gain bars and prices for enough tickers to exercise the screen. They don't need all 72.
+*(My call)* The new sections, `universeTable` and `shortlist`, are written compactly (one line per ticker, no pretty-printed JSON). The size guard covers those two sections together: under 12k characters for 69 tickers and a shortlist of 15 plus 8 held, with fixture data. The rest of the state (account, positions, news) keeps its current format; news is bounded by `NEWS_MAX_ITEMS` and the 300-character summaries.
+- The fake broker fixtures gain bars and prices for enough tickers to exercise the screen. They don't need all 69.
 
 ## Left to the builder
 

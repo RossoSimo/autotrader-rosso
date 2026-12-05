@@ -26,7 +26,7 @@
 2. **A rotation within one sector in the same run** (sell NVDA, buy AMD with technology at 35%). The buy must fit. Test in Task 2.
 3. **A run where the daily bars fail** (no signals, so no shortlist). News must fall back to held + SPY + QQQ, and the prompt must still build. Test in Task 5.
 4. **A ticker with no latest price** (thin IEX trade). Its row shows `price: null`, a buy is rejected for the missing price, and nothing crashes. Test in Task 3 and the existing cage test.
-5. **The prompt growing past what the brain handles.** The `universeTable` + `shortlist` text for 72 tickers plus 23 shortlisted/held must stay under 12,000 characters. Test in Task 4.
+5. **The prompt growing past what the brain handles.** The `universeTable` + `shortlist` text for 69 tickers plus 23 shortlisted/held must stay under 12,000 characters. Test in Task 4.
 
 ---
 
@@ -39,7 +39,7 @@
 **Interfaces:**
 - Produces:
   - `type Sector = "broad" | "gold" | "bonds" | "technology" | "communication" | "consumer discretionary" | "consumer staples" | "health care" | "financials" | "energy" | "industrials" | "materials" | "utilities" | "real estate" | "other"`
-  - `UNIVERSE_TABLE: readonly { symbol: string; sector: Sector }[]`: the 72 tickers in the spec's table, in that order.
+  - `UNIVERSE_TABLE: readonly { symbol: string; sector: Sector }[]`: the 69 tickers in the spec's table, in that order.
   - `UNIVERSE: readonly string[]`: `UNIVERSE_TABLE.map(t => t.symbol)`. It's no longer `as const`, so check callers that relied on the literal type.
   - `sectorOf(symbol: string): Sector`: `"other"` for a symbol not in the table.
   - `MAX_TICKERS = 8`, `MAX_WEIGHT = 0.15`, `MAX_SECTOR_WEIGHT = 0.35`, `MAX_TRADES_PER_DAY = 10`, `SHORTLIST_SIZE = 15`, `NEWS_MAX_ITEMS = 30`.
@@ -48,8 +48,8 @@
 
 ```ts
 test("the universe has 72 unique tickers, each with a sector", () => {
-  expect(UNIVERSE).toHaveLength(72);
-  expect(new Set(UNIVERSE).size).toBe(72);
+  expect(UNIVERSE).toHaveLength(69);
+  expect(new Set(UNIVERSE).size).toBe(69);
   for (const t of UNIVERSE_TABLE) expect(t.symbol).toMatch(/^[A-Z]{1,5}$/); // no BRK.B-style dots
   expect(sectorOf("XLK")).toBe("technology");
   expect(sectorOf("NVDA")).toBe("technology");
@@ -66,7 +66,7 @@ test("the original nine are still in the universe", () => {
 - [ ] **Step 3: Implement the table, `sectorOf` and the new limits in `src/config.ts`.** Keep the doc comments style.
 - [ ] **Step 4: Update the old-number tests.** In `tests/units.test.ts`, "max 5 tickers" becomes "max 8 tickers": 8 positions across different sectors, so the sector cap doesn't fire. The "20% cap" test moves to Task 2, so delete it here. Leave `tests/required.test.ts` test 4 for Task 2.
 - [ ] **Step 5: Run `bun test && bun run typecheck`.** Expected: PASS, except `required.test.ts` test 4 if it now fails on the weight message. If so, mark it `test.todo` with a comment pointing to Task 2.
-- [ ] **Step 6: Commit** `Widen the universe to 72 tickers with sectors and new limits`.
+- [ ] **Step 6: Commit** `Widen the universe to 69 tickers with sectors and new limits`.
 
 ### Task 2: Cage: trim to the ticker and sector caps, sells outside the universe
 
@@ -110,7 +110,7 @@ Keep the risk trim from biting: give each test `distances` of `0.05` and positio
 - [ ] **Step 2: Run `bun test tests/units.test.ts`.** Expected: the new tests FAIL.
 - [ ] **Step 3: Implement the rules in `applyCage`.** Put sector value in a small local helper `sectorValue(sector: Sector): number` inside `applyCage` that reads `pos`, `open`, `admitted` and `priceOf`.
 - [ ] **Step 4: Update `tests/required.test.ts` test 4** (and its title) to "ticker outside the universe rejected, 40% on one ticker trimmed". `XYZ` is still rejected. `NVDA` is admitted with a `why` containing `"trimmed by the cage"`, at a qty whose value is ≤ 15% of equity. `AAPL` is admitted. Update the trade-symbols assertion and the report assertions to match.
-- [ ] **Step 5: Update `CONTRACT.md` and `README.md`.** List the universe as "72 tickers in 14 groups, listed in `src/config.ts`", and the limits as at most 8 tickers, 15% each, 35% per sector, 10 orders a day. Contract test 4 now says the 40% buy is trimmed to 15%. Also change "at most 20" headlines to 30, and "on the universe" to "on the held and shortlisted tickers".
+- [ ] **Step 5: Update `CONTRACT.md` and `README.md`.** List the universe as "69 tickers in 14 groups, listed in `src/config.ts`", and the limits as at most 8 tickers, 15% each, 35% per sector, 10 orders a day. Contract test 4 now says the 40% buy is trimmed to 15%. Also change "at most 20" headlines to 30, and "on the universe" to "on the held and shortlisted tickers".
 - [ ] **Step 6: Run `bun test && bun run typecheck`.** Expected: PASS.
 - [ ] **Step 7: Commit** `Trim buys to 15% per ticker and 35% per sector; never trap a held ticker`.
 
@@ -175,10 +175,10 @@ Prompt changes:
 
 ```ts
 test("every universe ticker has a row; only shortlisted and held get full detail", ...);
-//   buildPrompt with 72 synthetic signals, 3 held (one outside the universe, "ZZZZ"):
+//   buildPrompt with 69 synthetic signals, 3 held (one outside the universe, "ZZZZ"):
 //   every UNIVERSE symbol appears at the start of a line in the universeTable section;
 //   the shortlist section has 15 + held-not-top lines; a non-shortlisted ticker's symbol has no "momentum12_1Pct" line.
-test("the new sections stay under 12,000 characters for 72 tickers and 23 shortlisted", ...);
+test("the new sections stay under 12,000 characters for 69 tickers and 23 shortlisted", ...);
 //   (formatUniverseTable(rows) + formatShortlist(ctx)).length < 12_000, with 8 held outside the top 15
 test("without daily bars the prompt still builds and says the whole universe is allowed", ...);
 test("the rules state the sector cap and that the shortlist is not a limit", ...);
@@ -236,16 +236,16 @@ For the bars-failure test, wrap the fake broker: `Object.assign(Object.create(t.
 **Interfaces:**
 - Produces: `rules` gains `maxSectorWeight: number` and `sectors: { sector: Sector; symbols: string[] }[]` (in `UNIVERSE_TABLE` order). `universe` stays for compatibility. Each position gains `sector: Sector`.
 
-- [ ] **Step 1: Write a failing test in `tests/dashboard.test.ts`.** State built with the fake broker has `rules.maxSectorWeight === 0.35`, `rules.sectors.flatMap(s => s.symbols).length === 72`, and every position has a `sector`.
+- [ ] **Step 1: Write a failing test in `tests/dashboard.test.ts`.** State built with the fake broker has `rules.maxSectorWeight === 0.35`, `rules.sectors.flatMap(s => s.symbols).length === 69`, and every position has a `sector`.
 - [ ] **Step 2: Run `bun test tests/dashboard.test.ts`.** Expected: FAIL.
 - [ ] **Step 3: Implement the state, then the front end.**
   - The positions meta line becomes `Max 8 tickers, 15% of equity each and 35% per sector, each with a trailing stop …`.
   - Each position row shows its sector under the symbol (`<span class="sub">`).
-  - The empty state and a line under the table show `Universe: 72 tickers` in a `<details>` element whose body lists each sector and its tickers.
+  - The empty state and a line under the table show `Universe: 69 tickers` in a `<details>` element whose body lists each sector and its tickers.
 - [ ] **Step 4: Run `bun test && bun run typecheck`, then `bun run dashboard --fake`** and look at http://127.0.0.1:4173. Expected: tests PASS, and the page shows the sector under each position and an expandable universe list.
 - [ ] **Step 5: Commit** `Dashboard: sectors, the sector cap and the full universe`.
 
 ### Task 7: Pull request
 
 - [ ] **Step 1:** `bun test && bun run typecheck`. Expected: all pass.
-- [ ] **Step 2:** Push `wider-universe` and open a PR titled `Widen the universe to 72 tickers, with a screen and a sector cap`, using the repo's PR template checklist. Say it's a v0.3.0 candidate and that no release will be cut without the owner's OK. End the body with the Claude Code attribution line.
+- [ ] **Step 2:** Push `wider-universe` and open a PR titled `Widen the universe to 69 tickers, with a screen and a sector cap`, using the repo's PR template checklist. Say it's a v0.3.0 candidate and that no release will be cut without the owner's OK. End the body with the Claude Code attribution line.
