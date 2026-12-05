@@ -7,6 +7,7 @@ import {
   type Broker,
   type BrokerOrder,
   type Clock,
+  type EquityPoint,
   type NewsItem,
   type OrderRequest,
   type Position,
@@ -156,7 +157,8 @@ export class AlpacaBroker implements Broker {
       start: new Date(now.getTime() - (days * 2 + 10) * 86400_000).toISOString(),
       end: new Date(now.getTime() - 20 * 60_000).toISOString(),
       feed: "sip",
-      adjustment: "split",
+      // Splits and dividends: returns are total returns, and the ATR is a fraction of the close anyway.
+      adjustment: "all",
       limit: "10000",
     };
     const today = zonedNow(now, "America/New_York").date;
@@ -175,6 +177,20 @@ export class AlpacaBroker implements Broker {
       page = body?.next_page_token ?? undefined;
     } while (page);
     for (const bars of Object.values(out)) bars.sort((a, b) => (a.date < b.date ? -1 : 1));
+    return out;
+  }
+
+  async getEquityHistory(start: string): Promise<EquityPoint[]> {
+    const q = new URLSearchParams({ timeframe: "1D", start: `${start}T00:00:00-05:00`, intraday_reporting: "market_hours" });
+    const body = await this.get(`/account/portfolio/history?${q}`);
+    const stamps: number[] = body?.timestamp ?? [];
+    const equity: (number | null)[] = body?.equity ?? [];
+    const out: EquityPoint[] = [];
+    stamps.forEach((t, i) => {
+      const e = equity[i];
+      // Daily stamps are midnight New York of the trading day.
+      if (e != null && +e > 0) out.push({ date: zonedNow(new Date(t * 1000), "America/New_York").date, equity: +e });
+    });
     return out;
   }
 

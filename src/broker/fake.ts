@@ -7,6 +7,7 @@ import {
   type Broker,
   type BrokerOrder,
   type Clock,
+  type EquityPoint,
   type NewsItem,
   type OrderRequest,
   type Position,
@@ -22,6 +23,8 @@ export interface FakeState {
   /** Daily bars for the stop distance; without them every stop uses the fallback. */
   bars?: Record<string, Bar[]>;
   news?: NewsItem[];
+  /** Daily closing equity, for the benchmark comparison. */
+  equityHistory?: EquityPoint[];
 }
 
 const OPEN = new Set(["new", "accepted", "pending_new", "partially_filled"]);
@@ -194,6 +197,10 @@ export class FakeBroker implements Broker {
   async getDailyBars(symbols: string[]): Promise<Record<string, Bar[]>> {
     const bars = this.load().bars ?? {};
     return Object.fromEntries(symbols.filter((x) => x in bars).map((x) => [x, bars[x]!]));
+  }
+
+  async getEquityHistory(start: string): Promise<EquityPoint[]> {
+    return (this.load().equityHistory ?? []).filter((p) => p.date >= start);
   }
 
   async getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]> {

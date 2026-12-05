@@ -1,7 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readBaton } from "../baton";
-import { MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
+import { loadBenchmark, type Benchmark } from "../benchmark";
+import { BENCHMARK, MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
 import { readLock } from "../lock";
 import { isWorkingStop } from "../stops";
 import { firesAt, isWeekday, makeSlot, missedSlots, nextSlot, romeNow, zonedInstant, zonedNow } from "../slots";
@@ -56,6 +57,8 @@ export interface DashboardState {
   lock: { state: "none" } | { state: "unreadable" } | { state: "held"; runId: string; pid: number; startedAt: string; planned: number };
   baton: { state: "missing" } | { state: "corrupt"; error: string } | { state: "ok"; runId: string };
   runs: RunRow[];
+  /** The account against holding the benchmark; null until the history reaches the start date. */
+  benchmark: { ok: true; value: Benchmark | null } | { ok: false; error: string };
   broker:
     | { ok: false; error: string }
     | {
@@ -185,6 +188,15 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
     brokerState = { ok: false, error: opts.redact(e instanceof Error ? e.message : String(e)) };
   }
 
+  let benchmark: DashboardState["benchmark"];
+  try {
+    const equity = brokerState.ok ? brokerState.account.equity : (await broker.getAccount()).equity;
+    const price = (await broker.getLatestPrices([BENCHMARK]))[BENCHMARK];
+    benchmark = { ok: true, value: await loadBenchmark(broker, now, { equity, price }) };
+  } catch (e) {
+    benchmark = { ok: false, error: opts.redact(e instanceof Error ? e.message : String(e)) };
+  }
+
   return {
     now: now.toISOString(),
     fake: opts.fake,
@@ -210,6 +222,7 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
           : { state: "held", runId: lockRaw.runId, pid: lockRaw.pid, startedAt: lockRaw.startedAt, planned: lockRaw.planned.length },
     baton: read.kind === "ok" ? { state: "ok", runId: read.baton.runId } : read.kind === "corrupt" ? { state: "corrupt", error: read.error } : { state: "missing" },
     runs,
+    benchmark,
     broker: brokerState,
   };
 }

@@ -47,6 +47,12 @@ export interface Bar {
   close: number;
 }
 
+/** The account's equity at the close of a trading day. */
+export interface EquityPoint {
+  date: string; // YYYY-MM-DD, New York trading day
+  equity: number;
+}
+
 export interface Clock {
   isOpen: boolean;
   timestamp: string;
@@ -82,6 +88,8 @@ export interface Broker {
   getLatestPrices(symbols: string[]): Promise<Record<string, number>>;
   /** Completed daily bars only, oldest first. */
   getDailyBars(symbols: string[], days: number): Promise<Record<string, Bar[]>>;
+  /** The account's daily closing equity from `start` (YYYY-MM-DD) on, oldest first. */
+  getEquityHistory(start: string): Promise<EquityPoint[]>;
   /** Headlines on any of `symbols` published since `since`, newest first. */
   getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]>;
 }

@@ -1,3 +1,4 @@
+import { describeBenchmark, type Benchmark } from "./benchmark";
 import { romeFireTime } from "./slots";
 import type { Account, BatonOrder, BatonStop, Slot } from "./types";
 
@@ -8,6 +9,7 @@ export interface RunOutcome {
   stops: BatonStop[];
   reasoning: string;
   account: Account | null;
+  benchmark?: Benchmark | null;
   next: Slot;
 }
 
@@ -46,6 +48,7 @@ export function formatReport(o: RunOutcome): string {
   } else {
     lines.push("Account: unavailable (broker error).");
   }
+  if (o.benchmark) lines.push(`Vs index: ${describeBenchmark(o.benchmark)}`);
   lines.push(`Next run: ${o.next.date} ${romeFireTime(o.next)} Rome (${o.next.name})`);
   return lines.join("\n");
 }

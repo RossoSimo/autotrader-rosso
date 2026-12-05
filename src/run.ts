@@ -1,6 +1,7 @@
 import { readBaton, writeBaton } from "./baton";
+import { describeBenchmark, loadBenchmark, type Benchmark } from "./benchmark";
 import { applyCage } from "./cage";
-import { NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
+import { BENCHMARK, NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
 import { acquireLock, reconcile, releaseLock, updateLock, type LockData } from "./lock";
 import type { Logger } from "./log";
 import { protectPositions, releaseStops } from "./protect";
@@ -144,6 +145,13 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not fetch news (${errMsg(e)}); the brain decides without headlines`);
   }
+  let benchmark: Benchmark | null = null;
+  try {
+    benchmark = await loadBenchmark(broker, d.now(), { equity: account.equity, price: prices[BENCHMARK] });
+    if (benchmark) log.info(`benchmark ${describeBenchmark(benchmark)}`);
+  } catch (e) {
+    log.warn(`could not compute the benchmark (${errMsg(e)}); the brain decides without it`);
+  }
   const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
   const stopPlans = planStops(positions, openOrders, distances);
 
@@ -152,7 +160,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   // Stays set while the brain keeps failing, so a long outage is called out instead of drowning in routine alerts.
   let brainDownSince: string | undefined = baton?.brainDownSince ?? runId;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
     brainDownSince = undefined;
   } catch (e) {
@@ -282,7 +290,7 @@ async function finish(
   decision: Decision,
   submitted: BatonOrder[],
   rejected: Baton["ordersRejected"],
-  snap: { account: Account; positions: string[] } | null,
+  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null } | null,
   alerts: string[],
   keepLock = false,
   stops: BatonStop[] = [],
@@ -314,7 +322,7 @@ async function finish(
   d.log.info(`baton written: ${baton.summary}`);
 
   // Step 8: report, then release.
-  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, next: nextSlot(slot) });
+  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, next: nextSlot(slot) });
   if (!(await d.notifier.send(report))) d.log.warn("end-of-run report could not be delivered to Telegram");
   if (keepLock) d.log.warn("lock kept on purpose: the next run will reconcile the UNKNOWN orders");
   else releaseLock(d.paths.lock);

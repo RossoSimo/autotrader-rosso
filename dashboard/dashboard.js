@@ -135,6 +135,55 @@
       market;
   }
 
+  // ---------- against the index ----------
+  function renderBenchmark(s) {
+    const chart = $('[data-bench-chart]'), facts = $('[data-bench-facts]'), meta = $('[data-bench-meta]');
+    chart.innerHTML = '';
+    $('[data-bench-legend]').innerHTML = '';
+    if (!s.benchmark.ok) {
+      chart.innerHTML = `<p class="error-line">Couldn't compute the comparison: ${esc(s.benchmark.error)}.</p>`;
+      facts.innerHTML = '';
+      meta.textContent = '';
+      return;
+    }
+    const b = s.benchmark.value;
+    if (!b) {
+      chart.innerHTML = '<p class="empty">The comparison starts once the account has a closing value on or after the start date.</p>';
+      facts.innerHTML = '';
+      meta.textContent = '';
+      return;
+    }
+    meta.textContent = `Same money, from the close of ${romeDay(`${b.baseDate}T12:00:00Z`)} · USD`;
+    if (b.points.length >= 2) {
+      const all = b.points.flatMap((p) => [p.equity, p.benchmark]);
+      const lo = Math.min(...all), hi = Math.max(...all), pad = Math.max((hi - lo) * 0.25, hi * 0.005);
+      const muted = getComputedStyle(chart).getPropertyValue('--muted').trim() || '#9a9a9a';
+      Charts.line(chart, {
+        labels: b.points.map((p) => `${p.date.slice(8, 10)}/${p.date.slice(5, 7)}`),
+        min: lo - pad, max: hi + pad,
+        series: [
+          { name: 'Rosso', values: b.points.map((p) => p.equity) },
+          { name: `${b.symbol} bought and held`, values: b.points.map((p) => p.benchmark), colour: muted, dash: true },
+        ],
+        format: (v) => usd(v),
+        tickFormat: (v) => '$' + new Intl.NumberFormat('en-US').format(Math.round(v)),
+        height: 200,
+        legend: $('[data-bench-legend]'),
+      });
+    } else {
+      chart.innerHTML = '<p class="empty">The lines start after the first close.</p>';
+    }
+    const cls = (v) => (v < 0 ? ' style="color:var(--negative)"' : '');
+    facts.innerHTML = [
+      ['Since', esc(romeDay(`${b.start}T12:00:00Z`))],
+      ['Rosso', `<span${cls(b.botReturn)}>${signedPct(b.botReturn)}</span>`],
+      [`${esc(b.symbol)} bought and held`, `<span${cls(b.benchmarkReturn)}>${signedPct(b.benchmarkReturn)}</span>`],
+      ['Ahead of the index by', `<span${cls(b.excess)}>${(b.excess > 0 ? '+' : b.excess < 0 ? MINUS : '') + (Math.abs(b.excess) * 100).toFixed(2)} points</span>`],
+      ['Worst drop, Rosso', pct(b.botMaxDrawdown)],
+      [`Worst drop, ${esc(b.symbol)}`, pct(b.benchmarkMaxDrawdown)],
+    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  }
+
   // ---------- positions ----------
   function renderPositions(s) {
     const el = $('[data-positions]'), meta = $('[data-pos-meta]');
@@ -291,6 +340,7 @@
     renderStamp(s, failed);
     renderStrip(s);
     renderKpis(s);
+    renderBenchmark(s);
     renderPositions(s);
     renderDecision(s);
     renderRunList(s);
