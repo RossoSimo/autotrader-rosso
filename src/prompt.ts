@@ -1,8 +1,9 @@
 import type { Benchmark } from "./benchmark";
 import {
-  BENCHMARK, MAX_DAILY_LOSS, MAX_RISK_PER_TRADE, MAX_TICKERS, MAX_TRADES_PER_DAY, MAX_WEIGHT, NEWS_HOURS, STOP_MAX, STOP_MIN, UNIVERSE,
+  BENCHMARK, MAX_DAILY_LOSS, MAX_RISK_PER_TRADE, MAX_SECTOR_WEIGHT, MAX_TICKERS, MAX_TRADES_PER_DAY, MAX_WEIGHT, NEWS_HOURS, STOP_MAX, STOP_MIN, UNIVERSE,
 } from "./config";
 import type { Scorecard } from "./scorecard";
+import type { ShortlistEntry, UniverseRow } from "./screen";
 import type { MarketRegime, TickerSignals } from "./signals";
 import type { StopDistance, StopPlan } from "./stops";
 import type { Account, Baton, BrokerOrder, Clock, NewsItem, Position, Slot } from "./types";
@@ -37,13 +38,51 @@ export interface PromptContext {
   benchmark?: Benchmark | null;
   signals?: { tickers: TickerSignals[]; regime: MarketRegime } | null;
   scorecard?: Scorecard | null;
+  /** The whole universe as rows plus the shortlist. Null (or absent) when there were no daily bars. */
+  screened?: { rows: UniverseRow[]; shortlist: ShortlistEntry[] } | null;
 }
 
 const pct2 = (x: number) => +(x * 100).toFixed(2);
 
 const SUMMARY_CHARS = 300;
 
+const TABLE_HEADER = "symbol sector momentumRank trend return1mPct vsSma200Pct volatility20dPct price";
+
+/** One line per ticker, space separated, "-" for a missing figure. */
+export function formatUniverseTable(rows: UniverseRow[]): string {
+  const cell = (v: string | number | null) => (v === null ? "-" : String(v));
+  return [
+    TABLE_HEADER,
+    ...rows.map((r) =>
+      [r.symbol, r.sector.replace(/ /g, "_"), r.momentumRank, r.trend, r.return1mPct, r.vsSma200Pct, r.volatility20dPct, r.price]
+        .map((v) => cell(v as string | number | null)).join(" ")),
+  ].join("\n");
+}
+
+/** Full detail, one compact JSON line each, for the shortlist (or just the held tickers when there is no screen). */
+export function formatShortlist(c: PromptContext): string {
+  const stop = (symbol: string) => c.distances[symbol]?.basis ?? null;
+  if (!c.screened) {
+    return [
+      "held tickers only",
+      ...c.positions.map((p) =>
+        JSON.stringify({ symbol: p.symbol, why: "held", price: c.prices[p.symbol] ?? null, stopDistanceForNewBuys: stop(p.symbol) })),
+    ].join("\n");
+  }
+  return c.screened.shortlist
+    .map((e) => {
+      const signals = c.signals?.tickers.find((t) => t.symbol === e.symbol);
+      return JSON.stringify({
+        symbol: e.symbol, why: e.why, score: e.score, ...signals, price: c.prices[e.symbol] ?? null, stopDistanceForNewBuys: stop(e.symbol),
+      });
+    })
+    .join("\n");
+}
+
 export function buildPrompt(c: PromptContext): string {
+  const newsSymbols = new Set<string>(
+    c.screened ? [...c.screened.shortlist.map((e) => e.symbol), ...c.positions.map((p) => p.symbol)] : UNIVERSE,
+  );
   const equity = c.account.equity;
   const state = {
     run: { id: c.slot.runId, name: c.slot.name, nowUtc: c.now.toISOString(), duty: SLOT_DUTY[c.slot.name] },
@@ -67,9 +106,6 @@ export function buildPrompt(c: PromptContext): string {
       stopPrice: c.stopPlans.find((s) => s.symbol === p.symbol)?.stopPrice ?? null,
     })),
     marketRegime: c.signals?.regime.summary ?? "unavailable this run",
-    signals: c.signals?.tickers ?? "unavailable this run (no daily bars)",
-    latestPrices: c.prices,
-    stopDistanceForNewBuys: Object.fromEntries(Object.entries(c.distances).map(([sym, d]) => [sym, d.basis])),
     yourPastDecisions: c.scorecard?.decisions.length
       ? {
           note: "Your own discretionary orders since prices were recorded, scored against the benchmark over the same days.",
@@ -86,7 +122,7 @@ export function buildPrompt(c: PromptContext): string {
         ? "unavailable this run (news could not be fetched)"
         : c.news.map((n) => ({
             at: n.createdAt,
-            symbols: n.symbols.filter((s) => (UNIVERSE as readonly string[]).includes(s)),
+            symbols: n.symbols.filter((s) => newsSymbols.has(s)),
             headline: n.headline,
             summary: n.summary.length > SUMMARY_CHARS ? `${n.summary.slice(0, SUMMARY_CHARS)}...` : n.summary,
             source: n.source,
@@ -106,6 +142,8 @@ export function buildPrompt(c: PromptContext): string {
     "- Base each trade on the measured signals (trend, momentum rank, return relative to the benchmark, volatility, distance from",
     "  the year's high, the market regime). They are computed from daily closes; trust them over impressions. Momentum and trend",
     "  tend to persist; single headlines are usually priced in, so use news to explain moves or flag risk, not as the reason to trade.",
+    "- The shortlist is where the screen points (top momentum and strength against the benchmark, plus what you hold). It is not a limit:",
+    "  you may buy any ticker in universeTable, and when you go outside the shortlist say why.",
     "- Every trade needs an edge over the benchmark that you can state, a horizon, and a condition that would prove it wrong.",
     "  Follow your own invalidation conditions: cut a position whose thesis broke, keep one whose thesis still holds.",
     "- Trading has costs (spread, slippage, whipsaw). Trade when a signal or a thesis changed, not out of habit.",
@@ -118,7 +156,7 @@ export function buildPrompt(c: PromptContext): string {
     "- reasoning: 3 to 5 sentences. planNext: what the next run should check.",
     "",
     "## Rules the program enforces in code (anything that breaks them is rejected)",
-    `universe ${UNIVERSE.join(" ")}; at most ${MAX_TICKERS} tickers; at most ${MAX_WEIGHT * 100}% of equity per ticker;`,
+    `universe: any ticker in universeTable (${UNIVERSE.length} tickers); at most ${MAX_TICKERS} tickers; at most ${MAX_WEIGHT * 100}% of equity per ticker and ${MAX_SECTOR_WEIGHT * 100}% per sector (sector in universeTable); bigger buys are trimmed;`,
     "no shorts, no leverage (cash only), whole shares; no orders at the briefing or with the market closed;",
     `a buy may lose at most ${MAX_RISK_PER_TRADE * 100}% of equity if its stop fills (bigger buys are trimmed);`,
     `no new buys once the day's P&L reaches -${MAX_DAILY_LOSS * 100}% or after ${MAX_TRADES_PER_DAY} orders in the day (sells still pass);`,
@@ -131,5 +169,13 @@ export function buildPrompt(c: PromptContext): string {
     "",
     "Current state (JSON):",
     JSON.stringify(state, null, 2),
+    "",
+    "## universeTable",
+    c.screened
+      ? formatUniverseTable(c.screened.rows)
+      : `unavailable this run (no daily bars); every ticker in the universe is still allowed: ${UNIVERSE.join(" ")}`,
+    "",
+    "## shortlist",
+    formatShortlist(c),
   ].join("\n");
 }

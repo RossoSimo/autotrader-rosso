@@ -26,7 +26,7 @@ describe("news", () => {
     const t = setup({ seed: { news } });
     const r = recordingBrain();
     await runOnce(opening, false, t.deps({ brain: r.brain }));
-    const state = JSON.parse(r.prompts[0]!.slice(r.prompts[0]!.indexOf("{")));
+    const state = JSON.parse(r.prompts[0]!.slice(r.prompts[0]!.indexOf("{"), r.prompts[0]!.indexOf("\n\n## universeTable")));
     expect(state.news.map((n: any) => n.headline)).toEqual(["Tesla deliveries beat", "Nvidia guides above estimates"]);
     expect(state.news[0].symbols).toEqual(["TSLA"]);
     expect(state.news[0].summary).toHaveLength(303);

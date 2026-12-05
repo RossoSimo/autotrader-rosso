@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { UNIVERSE, UNIVERSE_TABLE, sectorOf } from "../src/config";
+import { SHORTLIST_SIZE, UNIVERSE, UNIVERSE_TABLE, sectorOf } from "../src/config";
+import { buildPrompt, formatShortlist, formatUniverseTable, type PromptContext } from "../src/prompt";
 import { screen } from "../src/screen";
+import { makeSlot } from "../src/slots";
 import type { TickerSignals } from "../src/signals";
 
 test("the universe has 69 unique tickers, each with a sector", () => {
@@ -67,4 +69,55 @@ test("rows are sorted by momentum rank, unknown ranks last", () => {
     [sig("CCC"), sig("BBB", { momentumRank: 2 }), sig("AAA", { momentumRank: 1 }), sig("DDD")], {}, ["XLK"]);
   expect(rows.map((r) => r.symbol)).toEqual(["AAA", "BBB", "CCC", "DDD", "XLK"]);
   expect(rows.find((r) => r.symbol === "XLK")!.sector).toBe("technology");
+});
+
+function promptCtx(held: string[], withScreen: boolean): PromptContext {
+  const tickers = UNIVERSE.map((s, i) =>
+    sig(s, { momentum12_1Pct: i, vsBenchmark3mPts: i, momentumRank: UNIVERSE.length - i, trend: "up", return1mPct: 1.5, vsSma200Pct: 10, volatility20dPct: 20 }));
+  const prices = Object.fromEntries([...UNIVERSE, "ZZZZ"].map((s) => [s, 123.45]));
+  const positions = held.map((symbol) => ({ symbol, qty: 1, avgEntryPrice: 100, currentPrice: 123.45, marketValue: 123.45 }));
+  const distances = Object.fromEntries([...UNIVERSE, "ZZZZ"].map((s) => [s, { basis: "stop 8% below price" }])) as any;
+  return {
+    slot: makeSlot("2026-09-24", "15:40"), now: new Date("2026-09-24T19:40:00Z"), baton: null, batonNote: "none", alerts: [],
+    account: { equity: 100000, cash: 90000, dayPnl: 0, positions: [] } as any, positions, recentOrders: [],
+    clock: { isOpen: true } as any, prices, distances, stopPlans: [], news: [],
+    signals: { tickers, regime: { summary: "up" } as any },
+    screened: withScreen ? screen(tickers, prices, held) : null,
+  };
+}
+
+test("every universe ticker has a row; only shortlisted and held get full detail", () => {
+  const c = promptCtx(["ZZZZ", UNIVERSE[0]!], true);
+  const text = buildPrompt(c);
+  const table = text.slice(text.indexOf("## universeTable"), text.indexOf("## shortlist")).split("\n");
+  for (const s of UNIVERSE) expect(table.some((l) => l.startsWith(`${s} `))).toBe(true);
+  const lines = text.slice(text.indexOf("## shortlist")).split("\n").slice(1).filter(Boolean);
+  expect(lines).toHaveLength(c.screened!.shortlist.length);
+  expect(lines.length).toBeGreaterThanOrEqual(SHORTLIST_SIZE);
+  const listed = new Set(c.screened!.shortlist.map((e) => e.symbol));
+  const outside = UNIVERSE.find((s) => !listed.has(s))!;
+  expect(lines.some((l) => l.includes(`"symbol":"${outside}"`))).toBe(false);
+  expect(lines.filter((l) => l.includes("momentum12_1Pct")).length).toBe(lines.length - 1); // ZZZZ has no signals
+  expect(lines.find((l) => l.includes('"symbol":"ZZZZ"'))).toContain('"stopDistanceForNewBuys":"stop 8% below price"');
+});
+
+test("the new sections stay under 12,000 characters for 69 tickers and 23 shortlisted", () => {
+  const top = new Set(UNIVERSE.slice(-SHORTLIST_SIZE));
+  const held = UNIVERSE.filter((s) => !top.has(s)).slice(0, 8);
+  const c = promptCtx(held, true);
+  expect(c.screened!.shortlist).toHaveLength(23);
+  expect(formatUniverseTable(c.screened!.rows).length + formatShortlist(c).length).toBeLessThan(12_000);
+});
+
+test("without daily bars the prompt still builds and says the whole universe is allowed", () => {
+  const text = buildPrompt(promptCtx(["SPY"], false));
+  expect(text).toContain("unavailable this run (no daily bars); every ticker in the universe is still allowed: " + UNIVERSE.join(" "));
+  expect(text).toContain("held tickers only");
+  expect(text).toContain('{"symbol":"SPY","why":"held","price":123.45,"stopDistanceForNewBuys":"stop 8% below price"}');
+});
+
+test("the rules state the sector cap and that the shortlist is not a limit", () => {
+  const text = buildPrompt(promptCtx([], true));
+  expect(text).toContain("35% per sector");
+  expect(text).toContain("It is not a limit");
 });

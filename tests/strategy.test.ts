@@ -97,13 +97,13 @@ describe("scorecard of the brain's own decisions", () => {
     expect(card.decisions[0]).toMatchObject({ confidence: "high", symbolMovePct: 5, benchmarkMovePct: 10 });
   });
 
-  test("the prompt carries the objective, the signals and the scorecard", async () => {
+  test("the prompt carries the objective, the universe table and the scorecard", async () => {
     let prompt = "";
     const t = setup({ seed: { bars: { SPY: Array.from({ length: 30 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, high: 500, low: 500, close: 500 })) } } });
     const brain = { decide: async (p: string) => ((prompt = p), { orders: [], reasoning: "Hold.", planNext: "Check." }) };
     await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
     expect(prompt).toContain("You are an active trader. Your goal is to beat SPY");
-    expect(prompt).toContain('"momentumRank"');
+    expect(prompt).toContain("## universeTable");
     expect(prompt).toContain('"yourPastDecisions": "none scored yet"');
     expect(prompt).toContain("invalidation");
   });
