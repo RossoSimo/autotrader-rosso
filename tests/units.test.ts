@@ -32,16 +32,17 @@ describe("cage", () => {
     expect(r.rejected[0]!.reason).toContain("no leverage");
   });
 
-  test("max 5 tickers", () => {
-    const positions = ["SPY", "QQQ", "IWM", "AAPL", "MSFT"].map((s) => pos(s, 1, 100, 100));
+  test("max 8 tickers", () => {
+    // one ticker per sector, so a sector cap can never be what rejects the ninth
+    const positions = ["SPY", "GLD", "TLT", "AAPL", "JPM", "XOM", "LLY", "COST"].map((s) => pos(s, 1, 100, 100));
     const r = applyCage({ ...base, positions, proposed: [buy("NVDA", 1), buy("SPY", 1)] });
     expect(r.admitted.map((a) => a.symbol)).toEqual(["SPY"]);
-    expect(r.rejected[0]!.reason).toContain("more than 5 tickers");
+    expect(r.rejected[0]!.reason).toContain("more than 8 tickers");
   });
 
   test("20% cap counts the existing position", () => {
     const r = applyCage({ ...base, positions: [pos("SPY", 30, 500, 500)], proposed: [buy("SPY", 11)] });
-    expect(r.rejected[0]!.reason).toContain("max 20.0%");
+    expect(r.rejected[0]!.reason).toContain("max 15.0%");
   });
 
   test("price exactly at the stop triggers it; buying a stopped ticker is rejected", () => {
@@ -83,7 +84,7 @@ describe("cage", () => {
     const order = (id: string, status = "filled", filledQty = 1) =>
       ({ clientOrderId: id, symbol: "SPY", side: "buy", type: "market", qty: 1, filledQty, status, submittedAt: "", stopPrice: null }) as any;
     const recentOrders = [
-      ...["SPY", "QQQ", "IWM", "AAPL", "MSFT"].map((s) => order(`2026-09-24-0940-${s}-buy`)),
+      ...["SPY", "QQQ", "IWM", "AAPL", "MSFT", "JPM", "XOM", "LLY", "COST"].map((s) => order(`2026-09-24-0940-${s}-buy`)),
       order("2026-09-24-0940-GLD-buy", "canceled", 0), // never traded: not counted
       order("2026-09-23-2140-TLT-sell"), // yesterday: not counted
       order("2026-09-24-1540-NVDA-buy"), // this run, relaunched: not counted

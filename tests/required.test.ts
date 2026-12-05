@@ -87,7 +87,7 @@ describe("contract tests", () => {
     if (r.status !== "done") return;
     const reasons = Object.fromEntries(r.baton.ordersRejected.map((x) => [x.symbol, x.reason]));
     expect(reasons.XYZ).toContain("not in the allowed universe");
-    expect(reasons.NVDA).toContain("max 20.0%");
+    expect(reasons.NVDA).toContain("max 15.0%");
     expect(trades(t.broker).map((o) => o.symbol)).toEqual(["AAPL"]);
     const report = t.notifier.messages.at(-1)!;
     expect(report).toContain("XYZ: XYZ is not in the allowed universe");
