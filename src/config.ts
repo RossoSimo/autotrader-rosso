@@ -25,10 +25,12 @@ export const MAX_TRADES_PER_DAY = 6;
  * below the entry. Without enough bars the stop falls back to STOP_FALLBACK below the entry.
  */
 export const STOP_ATR_DAYS = 14;
-export const STOP_ATR_MULT = 2.5;
-export const STOP_MIN = 0.02;
-export const STOP_MAX = 0.1;
+export const STOP_ATR_MULT = 3;
+export const STOP_MIN = 0.04;
+export const STOP_MAX = 0.15;
 export const STOP_FALLBACK = 0.03;
+/** Daily bars fetched for the signals (a year of trading days and a margin); the stops use the last few. */
+export const SIGNAL_DAYS = 260;
 /** Headlines on the universe given to the brain: the last NEWS_HOURS, newest first, at most NEWS_MAX_ITEMS. */
 export const NEWS_HOURS = 24;
 export const NEWS_MAX_ITEMS = 20;

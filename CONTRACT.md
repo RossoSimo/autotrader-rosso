@@ -1,3 +1,6 @@
+> [!NOTE]
+> This is the specification the first version was built from, kept as written. Some rules have changed since (the stops now trail the price and are sized 3 × ATR within 4–15%): the [README](README.md#safety) describes the rules in force.
+
 You are working in this folder, which is empty. Build from scratch an agent that does **paper trading on its own**, at fixed times, with nobody in front of the screen. Read everything before writing a single line.
 
 ## Goal

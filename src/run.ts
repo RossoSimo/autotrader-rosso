@@ -1,13 +1,15 @@
 import { readBaton, writeBaton } from "./baton";
 import { describeBenchmark, loadBenchmark, type Benchmark } from "./benchmark";
 import { applyCage } from "./cage";
-import { BENCHMARK, NEWS_HOURS, NEWS_MAX_ITEMS, STOP_ATR_DAYS, UNIVERSE, type Paths } from "./config";
+import { BENCHMARK, NEWS_HOURS, NEWS_MAX_ITEMS, SIGNAL_DAYS, UNIVERSE, type Paths } from "./config";
 import { acquireLock, reconcile, releaseLock, updateLock, type LockData } from "./lock";
 import type { Logger } from "./log";
 import { protectPositions, releaseStops } from "./protect";
 import { buildPrompt } from "./prompt";
 import { dayPnl, formatAlert, formatReport } from "./report";
 import { missedSlots, nextSlot, romeFireTime } from "./slots";
+import { buildScorecard, type Scorecard } from "./scorecard";
+import { computeSignals } from "./signals";
 import { planStops, stopDistance, type StopDistance } from "./stops";
 import {
   DuplicateOrderError,
@@ -134,9 +136,9 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   let bars: Record<string, Bar[]> = {};
   try {
-    bars = await broker.getDailyBars([...UNIVERSE], STOP_ATR_DAYS + 1);
+    bars = await broker.getDailyBars([...UNIVERSE], SIGNAL_DAYS);
   } catch (e) {
-    log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance`);
+    log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance and the brain gets no signals`);
   }
   let news: NewsItem[] | null = null;
   try {
@@ -153,6 +155,13 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
     log.warn(`could not compute the benchmark (${errMsg(e)}); the brain decides without it`);
   }
   const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
+  const signals = Object.keys(bars).length ? computeSignals(bars, UNIVERSE) : null;
+  let scorecard: Scorecard | null = null;
+  try {
+    scorecard = buildScorecard(paths.historyDir, prices, BENCHMARK);
+  } catch (e) {
+    log.warn(`could not build the scorecard of past decisions (${errMsg(e)})`);
+  }
   const stopPlans = planStops(positions, openOrders, distances);
 
   // Step 4: the brain.
@@ -160,7 +169,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   // Stays set while the brain keeps failing, so a long outage is called out instead of drowning in routine alerts.
   let brainDownSince: string | undefined = baton?.brainDownSince ?? runId;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark, signals, scorecard }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
     brainDownSince = undefined;
   } catch (e) {
@@ -192,7 +201,14 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   let unresolved = false;
   for (const o of cage.admitted) {
     const id = clientOrderId(runId, o.symbol, o.side);
-    const rec: BatonOrder = { clientOrderId: id, symbol: o.symbol, side: o.side, qty: o.qty, why: o.why, outcome: "" };
+    const rec: BatonOrder = {
+      clientOrderId: id, symbol: o.symbol, side: o.side, qty: o.qty, why: o.why, outcome: "",
+      ...(prices[o.symbol] ? { price: prices[o.symbol] } : {}),
+      ...(o.forced ? { forced: true } : {}),
+      ...(o.horizonDays ? { horizonDays: o.horizonDays } : {}),
+      ...(o.invalidation ? { invalidation: o.invalidation } : {}),
+      ...(o.confidence ? { confidence: o.confidence } : {}),
+    };
     submitted.push(rec);
     let placed: BrokerOrder | undefined;
     try {
@@ -268,7 +284,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held }, alerts, unresolved, stops, brainDownSince);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK] }, alerts, unresolved, stops, brainDownSince);
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -290,7 +306,7 @@ async function finish(
   decision: Decision,
   submitted: BatonOrder[],
   rejected: Baton["ordersRejected"],
-  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null } | null,
+  snap: { account: Account; positions: string[]; benchmark?: Benchmark | null; benchmarkPrice?: number } | null,
   alerts: string[],
   keepLock = false,
   stops: BatonStop[] = [],
@@ -311,6 +327,7 @@ async function finish(
     ordersRejected: rejected,
     stops,
     alerts,
+    ...(snap?.benchmarkPrice ? { benchmarkPrice: snap.benchmarkPrice } : {}),
     ...(brainDownSince ? { brainDownSince } : {}),
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }

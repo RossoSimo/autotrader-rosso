@@ -188,7 +188,7 @@
   function renderPositions(s) {
     const el = $('[data-positions]'), meta = $('[data-pos-meta]');
     const r = s.rules;
-    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, each with a stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below cost, set by its volatility`;
+    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, each with a trailing stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below the higher of cost and last price, set by its volatility`;
     meta.textContent = limits;
     if (!s.broker.ok) {
       el.innerHTML = `<p class="error-line">Couldn't load positions from Alpaca: ${esc(s.broker.error)}. <button class="card-link" type="button" data-refresh>Retry</button></p>`;

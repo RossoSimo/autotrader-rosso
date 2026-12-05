@@ -94,7 +94,18 @@ export interface Broker {
   getNews(symbols: string[], since: Date, limit: number): Promise<NewsItem[]>;
 }
 
-export interface ProposedOrder {
+export type Confidence = "low" | "medium" | "high";
+
+/** The thesis behind a discretionary order, kept so later runs can score it against the benchmark. */
+export interface Thesis {
+  /** How many trading days the bet needs to play out. */
+  horizonDays?: number;
+  /** What would prove it wrong. */
+  invalidation?: string;
+  confidence?: Confidence;
+}
+
+export interface ProposedOrder extends Thesis {
   symbol: string;
   side: Side;
   qty: number;
@@ -123,13 +134,17 @@ export interface Slot {
   runId: string; // YYYY-MM-DD-HHMM
 }
 
-export interface BatonOrder {
+export interface BatonOrder extends Thesis {
   clientOrderId: string;
   symbol: string;
   side: Side;
   qty: number;
   why: string;
   outcome: string;
+  /** Latest price when the order was decided; with Baton.benchmarkPrice it scores the decision later. */
+  price?: number;
+  /** Sent by the program's own rules (the stop loss), not by the brain. */
+  forced?: boolean;
 }
 
 export interface Baton {
@@ -145,6 +160,8 @@ export interface Baton {
   /** Missing in batons written before stops were held at Alpaca. */
   stops?: BatonStop[];
   alerts: string[];
+  /** The benchmark's latest price at this run. */
+  benchmarkPrice?: number;
   /** Set while the brain fails run after run: the id of the first failing run. */
   brainDownSince?: string;
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
