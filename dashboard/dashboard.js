@@ -185,10 +185,16 @@
   }
 
   // ---------- positions ----------
+  function universeHtml(r) {
+    const count = r.sectors.reduce((n, g) => n + g.symbols.length, 0);
+    const groups = r.sectors.map((g) => `<li><b>${esc(g.sector)}</b>: ${esc(g.symbols.join(', '))}</li>`).join('');
+    return `<details class="universe"><summary>Universe: ${count} tickers</summary><ul>${groups}</ul></details>`;
+  }
+
   function renderPositions(s) {
     const el = $('[data-positions]'), meta = $('[data-pos-meta]');
     const r = s.rules;
-    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each, each with a trailing stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below the higher of cost and last price, set by its volatility`;
+    const limits = `Max ${r.maxTickers} tickers, ${pct(r.maxWeight, 0)} of equity each and ${pct(r.maxSectorWeight, 0)} per sector, each with a trailing stop at Alpaca ${pct(r.stopMin, 0)} to ${pct(r.stopMax, 0)} below the higher of cost and last price, set by its volatility`;
     meta.textContent = limits;
     if (!s.broker.ok) {
       el.innerHTML = `<p class="error-line">Couldn't load positions from Alpaca: ${esc(s.broker.error)}. <button class="card-link" type="button" data-refresh>Retry</button></p>`;
@@ -196,7 +202,7 @@
     }
     const ps = s.broker.positions;
     if (!ps.length) {
-      el.innerHTML = `<p class="empty">No positions: the account is all cash. Rosso can buy from ${esc(r.universe.join(', '))}.</p>`;
+      el.innerHTML = `<p class="empty">No positions: the account is all cash. Rosso can buy from the universe below.</p>${universeHtml(r)}`;
       return;
     }
     const rows = ps.map((p) => {
@@ -205,7 +211,7 @@
       const near = toStop !== null && toStop < 0.01;
       const w = Math.min(1, p.weight / r.maxWeight);
       return `<tr>
-        <td><span class="sym">${esc(p.symbol)}</span></td>
+        <td><span class="sym">${esc(p.symbol)}</span><span class="sub">${esc(p.sector)}</span></td>
         <td class="n">${int(p.qty)}</td>
         <td class="n hide-phone">${usd(p.avgEntryPrice)}</td>
         <td class="n hide-phone">${usd(p.currentPrice)}</td>
@@ -215,7 +221,7 @@
         <td class="n${near || toStop === null ? ' near-stop' : ''}">${p.stopPrice ? usd(p.stopPrice) : 'none at Alpaca'}<span class="sub">${toStop === null ? '' : `${pct(toStop)} below last`}</span></td>
       </tr>`;
     }).join('');
-    el.innerHTML = `<div class="table-wrap"><table class="positions"><thead><tr><th>Ticker</th><th class="n">Shares</th><th class="n hide-phone">Avg cost</th><th class="n hide-phone">Last</th><th class="n">Value</th><th class="n">Weight<span class="hide-phone"> of equity</span></th><th class="n">From cost</th><th class="n">Stop</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    el.innerHTML = `<div class="table-wrap"><table class="positions"><thead><tr><th>Ticker</th><th class="n">Shares</th><th class="n hide-phone">Avg cost</th><th class="n hide-phone">Last</th><th class="n">Value</th><th class="n">Weight<span class="hide-phone"> of equity</span></th><th class="n">From cost</th><th class="n">Stop</th></tr></thead><tbody>${rows}</tbody></table></div>${universeHtml(r)}`;
   }
 
   // ---------- the decision ----------

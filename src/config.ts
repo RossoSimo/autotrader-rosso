@@ -4,21 +4,111 @@ export const PAPER_BASE_URL = "https://paper-api.alpaca.markets/v2";
 export const DATA_BASE_URL = "https://data.alpaca.markets/v2";
 export const NEWS_BASE_URL = "https://data.alpaca.markets/v1beta1";
 
-export const UNIVERSE = ["SPY", "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "GLD", "TLT", "TSLA"] as const;
+/**
+ * The market sectors a ticker can belong to: the 11 GICS sectors plus `broad` (index ETFs),
+ * `gold` and `bonds`. `other` is for a symbol outside the table (a held ticker the owner removed).
+ */
+export type Sector =
+  | "broad" | "gold" | "bonds" | "technology" | "communication" | "consumer discretionary"
+  | "consumer staples" | "health care" | "financials" | "energy" | "industrials" | "materials"
+  | "utilities" | "real estate" | "other";
+
+/** The tickers the bot may buy, each with its sector. Sector ETFs map to their own sector (XLK is technology). */
+export const UNIVERSE_TABLE: readonly { symbol: string; sector: Sector }[] = [
+  { symbol: "SPY", sector: "broad" },
+  { symbol: "QQQ", sector: "broad" },
+  { symbol: "IWM", sector: "broad" },
+  { symbol: "GLD", sector: "gold" },
+  { symbol: "TLT", sector: "bonds" },
+  { symbol: "AAPL", sector: "technology" },
+  { symbol: "MSFT", sector: "technology" },
+  { symbol: "NVDA", sector: "technology" },
+  { symbol: "AVGO", sector: "technology" },
+  { symbol: "ORCL", sector: "technology" },
+  { symbol: "CRM", sector: "technology" },
+  { symbol: "AMD", sector: "technology" },
+  { symbol: "ADBE", sector: "technology" },
+  { symbol: "CSCO", sector: "technology" },
+  { symbol: "ACN", sector: "technology" },
+  { symbol: "IBM", sector: "technology" },
+  { symbol: "QCOM", sector: "technology" },
+  { symbol: "TXN", sector: "technology" },
+  { symbol: "INTU", sector: "technology" },
+  { symbol: "NOW", sector: "technology" },
+  { symbol: "AMAT", sector: "technology" },
+  { symbol: "MU", sector: "technology" },
+  { symbol: "PLTR", sector: "technology" },
+  { symbol: "XLK", sector: "technology" },
+  { symbol: "GOOGL", sector: "communication" },
+  { symbol: "META", sector: "communication" },
+  { symbol: "NFLX", sector: "communication" },
+  { symbol: "DIS", sector: "communication" },
+  { symbol: "XLC", sector: "communication" },
+  { symbol: "AMZN", sector: "consumer discretionary" },
+  { symbol: "TSLA", sector: "consumer discretionary" },
+  { symbol: "HD", sector: "consumer discretionary" },
+  { symbol: "MCD", sector: "consumer discretionary" },
+  { symbol: "UBER", sector: "consumer discretionary" },
+  { symbol: "XLY", sector: "consumer discretionary" },
+  { symbol: "COST", sector: "consumer staples" },
+  { symbol: "WMT", sector: "consumer staples" },
+  { symbol: "PG", sector: "consumer staples" },
+  { symbol: "KO", sector: "consumer staples" },
+  { symbol: "PEP", sector: "consumer staples" },
+  { symbol: "PM", sector: "consumer staples" },
+  { symbol: "XLP", sector: "consumer staples" },
+  { symbol: "LLY", sector: "health care" },
+  { symbol: "UNH", sector: "health care" },
+  { symbol: "JNJ", sector: "health care" },
+  { symbol: "ABBV", sector: "health care" },
+  { symbol: "MRK", sector: "health care" },
+  { symbol: "TMO", sector: "health care" },
+  { symbol: "ABT", sector: "health care" },
+  { symbol: "AMGN", sector: "health care" },
+  { symbol: "ISRG", sector: "health care" },
+  { symbol: "XLV", sector: "health care" },
+  { symbol: "JPM", sector: "financials" },
+  { symbol: "V", sector: "financials" },
+  { symbol: "MA", sector: "financials" },
+  { symbol: "BAC", sector: "financials" },
+  { symbol: "WFC", sector: "financials" },
+  { symbol: "GS", sector: "financials" },
+  { symbol: "XLF", sector: "financials" },
+  { symbol: "XOM", sector: "energy" },
+  { symbol: "CVX", sector: "energy" },
+  { symbol: "XLE", sector: "energy" },
+  { symbol: "GE", sector: "industrials" },
+  { symbol: "CAT", sector: "industrials" },
+  { symbol: "XLI", sector: "industrials" },
+  { symbol: "LIN", sector: "materials" },
+  { symbol: "XLB", sector: "materials" },
+  { symbol: "XLU", sector: "utilities" },
+  { symbol: "XLRE", sector: "real estate" },
+];
+export const UNIVERSE: readonly string[] = UNIVERSE_TABLE.map((t) => t.symbol);
+const SECTORS = new Map<string, Sector>(UNIVERSE_TABLE.map((t) => [t.symbol, t.sector]));
+/** The sector of a ticker, or "other" when it is not in the universe table. */
+export const sectorOf = (symbol: string): Sector => SECTORS.get(symbol) ?? "other";
 /**
  * The index the bot has to beat, and the first trading day that counts: the bot's live start
  * (the October runs were setup and testing). Both lines start from the close of the day before.
  */
 export const BENCHMARK = "SPY";
 export const BENCHMARK_START = "2026-11-30";
-export const MAX_TICKERS = 5;
-export const MAX_WEIGHT = 0.2;
+/** Most tickers held at once. */
+export const MAX_TICKERS = 8;
+/** Most a single ticker may weigh, as a share of equity. */
+export const MAX_WEIGHT = 0.15;
+/** Most one sector may weigh, as a share of equity. */
+export const MAX_SECTOR_WEIGHT = 0.35;
 /** A buy may lose at most this share of equity if its stop fills; bigger buys are trimmed. */
 export const MAX_RISK_PER_TRADE = 0.01;
 /** Once the day's P&L (equity vs last close) is at or below minus this, no new buys until tomorrow. */
 export const MAX_DAILY_LOSS = 0.03;
 /** Orders (stops excluded) one calendar day may carry; past it only sells go through. */
-export const MAX_TRADES_PER_DAY = 6;
+export const MAX_TRADES_PER_DAY = 10;
+/** How many top-scored tickers the screen puts on the shortlist (held tickers come on top of these). */
+export const SHORTLIST_SIZE = 15;
 /**
  * Stop loss, sized per ticker from its volatility: entry price minus STOP_ATR_MULT times the
  * average true range of the last STOP_ATR_DAYS daily bars, kept between STOP_MIN and STOP_MAX
@@ -33,7 +123,7 @@ export const STOP_FALLBACK = 0.03;
 export const SIGNAL_DAYS = 260;
 /** Headlines on the universe given to the brain: the last NEWS_HOURS, newest first, at most NEWS_MAX_ITEMS. */
 export const NEWS_HOURS = 24;
-export const NEWS_MAX_ITEMS = 20;
+export const NEWS_MAX_ITEMS = 30;
 
 export type SlotName = "briefing" | "opening" | "mid-session" | "closing";
 /**

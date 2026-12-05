@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readBaton } from "../baton";
 import { loadBenchmark, type Benchmark } from "../benchmark";
-import { BENCHMARK, MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, type Paths } from "../config";
+import { BENCHMARK, MAX_SECTOR_WEIGHT, MAX_TICKERS, MAX_WEIGHT, SCHEDULE_GRACE_MINUTES, SLOTS, STOP_MAX, STOP_MIN, UNIVERSE, UNIVERSE_TABLE, sectorOf, type Paths, type Sector } from "../config";
 import { readLock } from "../lock";
 import { isWorkingStop } from "../stops";
 import { firesAt, isWeekday, makeSlot, missedSlots, nextSlot, romeNow, zonedInstant, zonedNow } from "../slots";
@@ -44,7 +44,7 @@ export interface RunRow {
 export interface DashboardState {
   now: string;
   fake: boolean;
-  rules: { universe: readonly string[]; maxTickers: number; maxWeight: number; stopMin: number; stopMax: number; graceMinutes: number };
+  rules: { universe: readonly string[]; sectors: { sector: Sector; symbols: string[] }[]; maxTickers: number; maxWeight: number; maxSectorWeight: number; stopMin: number; stopMax: number; graceMinutes: number };
   day: {
     date: string;
     weekday: boolean;
@@ -65,9 +65,16 @@ export interface DashboardState {
         ok: true;
         account: { equity: number; cash: number; lastEquity: number; buyingPower: number; status: string };
         clock: { isOpen: boolean; nextOpen: string; nextClose: string };
-        positions: { symbol: string; qty: number; avgEntryPrice: number; currentPrice: number; marketValue: number; weight: number; fromCost: number; stopPrice: number | null }[];
+        positions: { symbol: string; qty: number; avgEntryPrice: number; currentPrice: number; marketValue: number; sector: Sector; weight: number; fromCost: number; stopPrice: number | null }[];
         orders: { clientOrderId: string; symbol: string; side: string; type: string; stopPrice: number | null; qty: number; filledQty: number; filledAvgPrice: number | null; status: string; submittedAt: string }[];
       };
+}
+
+/** The universe grouped by sector, in the order the table lists them. */
+function universeBySector(): { sector: Sector; symbols: string[] }[] {
+  const groups = new Map<Sector, string[]>();
+  for (const { symbol, sector } of UNIVERSE_TABLE) groups.set(sector, [...(groups.get(sector) ?? []), symbol]);
+  return [...groups].map(([sector, symbols]) => ({ sector, symbols }));
 }
 
 function daySlot(slot: Slot, status: SlotStatus): DaySlot {
@@ -175,6 +182,7 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
       positions: positions
         .map((p) => ({
           ...p,
+          sector: sectorOf(p.symbol),
           weight: account.equity ? p.marketValue / account.equity : 0,
           fromCost: p.avgEntryPrice ? p.currentPrice / p.avgEntryPrice - 1 : 0,
           stopPrice: stopOf(p.symbol),
@@ -200,7 +208,7 @@ export async function buildState(paths: Paths, broker: Broker, now: Date, opts: 
   return {
     now: now.toISOString(),
     fake: opts.fake,
-    rules: { universe: UNIVERSE, maxTickers: MAX_TICKERS, maxWeight: MAX_WEIGHT, stopMin: STOP_MIN, stopMax: STOP_MAX, graceMinutes: SCHEDULE_GRACE_MINUTES },
+    rules: { universe: UNIVERSE, sectors: universeBySector(), maxTickers: MAX_TICKERS, maxWeight: MAX_WEIGHT, maxSectorWeight: MAX_SECTOR_WEIGHT, stopMin: STOP_MIN, stopMax: STOP_MAX, graceMinutes: SCHEDULE_GRACE_MINUTES },
     day: {
       date,
       weekday,
