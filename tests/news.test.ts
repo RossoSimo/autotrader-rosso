@@ -1,13 +1,29 @@
 import { describe, expect, test } from "bun:test";
+import { UNIVERSE } from "../src/config";
 import { runOnce } from "../src/run";
+import { screen } from "../src/screen";
+import { computeSignals } from "../src/signals";
 import { makeSlot } from "../src/slots";
-import type { Decision, NewsItem } from "../src/types";
+import type { Bar, Decision, NewsItem } from "../src/types";
 import { setup } from "./helpers";
 
 const opening = makeSlot("2026-09-24", "15:40");
 const hold: Decision = { orders: [], reasoning: "Hold.", planNext: "Check again." };
 const item = (createdAt: string, symbols: string[], headline: string): NewsItem =>
   ({ createdAt, symbols, headline, summary: "s".repeat(500), source: "benzinga" });
+
+/** Twenty rising series, each faster than the last, so the screen has a clear top 15 and a clear bottom five. */
+function risingBars(): Record<string, Bar[]> {
+  return Object.fromEntries(
+    UNIVERSE.slice(0, 20).map((sym, k) => [
+      sym,
+      Array.from({ length: 260 }, (_, i) => {
+        const c = 100 * (1 + 0.0004 * (k + 1)) ** i;
+        return { date: `d${String(i).padStart(4, "0")}`, high: c, low: c, close: c };
+      }),
+    ]),
+  );
+}
 
 /** A brain that keeps the prompt it was given and holds. */
 function recordingBrain() {
@@ -23,7 +39,9 @@ describe("news", () => {
       item("2026-09-24T13:00:00Z", ["TSLA", "XYZ"], "Tesla deliveries beat"),
       item("2026-09-24T13:30:00Z", ["XYZ"], "Not in the universe"),
     ];
-    const t = setup({ seed: { news } });
+    const bars = risingBars();
+    for (const sym of ["NVDA", "TSLA"]) bars[sym] = bars[UNIVERSE[19]!]!;
+    const t = setup({ seed: { news, bars } });
     const r = recordingBrain();
     await runOnce(opening, false, t.deps({ brain: r.brain }));
     const state = JSON.parse(r.prompts[0]!.slice(r.prompts[0]!.indexOf("{"), r.prompts[0]!.indexOf("\n\n## universeTable")));
@@ -43,5 +61,40 @@ describe("news", () => {
     expect(res.status).toBe("done");
     expect(r.prompts[0]).toContain("unavailable this run");
     expect(t.readLog()).toContain("could not fetch news");
+  });
+
+  test("news is asked only for the shortlist and held tickers", async () => {
+    const bars = risingBars();
+    const { shortlist } = screen(computeSignals(bars, UNIVERSE).tickers, {}, []);
+    const listed = new Set(shortlist.map((e) => e.symbol));
+    const inside = [...listed][0]!;
+    const outside = Object.keys(bars).find((s) => !listed.has(s))!;
+    const news = [item("2026-09-24T12:00:00Z", [inside], "Shortlisted headline"), item("2026-09-24T12:30:00Z", [outside], "Outside headline")];
+    const t = setup({ seed: { news, bars } });
+    const r = recordingBrain();
+    await runOnce(opening, false, t.deps({ brain: r.brain }));
+    expect(r.prompts[0]).toContain("Shortlisted headline");
+    expect(r.prompts[0]).not.toContain("Outside headline");
+  });
+
+  test("when the bars fail, news falls back to held tickers plus SPY and QQQ", async () => {
+    const news = [item("2026-09-24T12:00:00Z", ["QQQ"], "Index headline"), item("2026-09-24T12:30:00Z", ["NVDA"], "Chip headline")];
+    const t = setup({ seed: { news } });
+    const broker = Object.assign(Object.create(t.broker), { getDailyBars: async () => { throw new Error("down"); } });
+    const r = recordingBrain();
+    const res = await runOnce(opening, false, t.deps({ brain: r.brain, broker }));
+    expect(res.status).toBe("done");
+    expect(r.prompts[0]).toContain("Index headline");
+    expect(r.prompts[0]).not.toContain("Chip headline");
+  });
+
+  test("the report and the baton name the shortlist", async () => {
+    const t = setup({ seed: { bars: risingBars(), positions: { GLD: { qty: 5, avgEntryPrice: 230 } } } });
+    const r = await runOnce(opening, false, t.deps());
+    if (r.status !== "done") throw new Error(r.status);
+    expect(r.baton.shortlist).toBeInstanceOf(Array);
+    expect(r.baton.shortlist).toContain("GLD");
+    expect(t.notifier.messages.at(-1)).toContain("Shortlist: ");
+    expect(t.notifier.messages.at(-1)).toContain("GLD");
   });
 });

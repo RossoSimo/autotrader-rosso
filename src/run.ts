@@ -9,6 +9,7 @@ import { buildPrompt } from "./prompt";
 import { dayPnl, formatAlert, formatReport } from "./report";
 import { missedSlots, nextSlot, romeFireTime } from "./slots";
 import { buildScorecard, type Scorecard } from "./scorecard";
+import { screen } from "./screen";
 import { computeSignals } from "./signals";
 import { planStops, stopDistance, type StopDistance } from "./stops";
 import {
@@ -128,21 +129,27 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
     return finish(slot, d, failed, [], [], null, alerts, false, [], baton?.brainDownSince);
   }
   log.info(`account equity ${account.equity} cash ${account.cash}; ${positions.length} positions; market ${clock.isOpen ? "open" : "closed"}`);
+  const heldSymbols = positions.filter((p) => p.qty > 0).map((p) => p.symbol);
+  const watched = [...new Set([...UNIVERSE, ...heldSymbols])];
   let prices: Record<string, number> = {};
   try {
-    prices = await broker.getLatestPrices([...UNIVERSE]);
+    prices = await broker.getLatestPrices(watched);
   } catch (e) {
     log.warn(`could not fetch prices (${errMsg(e)}); buys without a known price will be rejected`);
   }
   let bars: Record<string, Bar[]> = {};
   try {
-    bars = await broker.getDailyBars([...UNIVERSE], SIGNAL_DAYS);
+    bars = await broker.getDailyBars(watched, SIGNAL_DAYS);
   } catch (e) {
     log.warn(`could not fetch daily bars (${errMsg(e)}); stops use the fallback distance and the brain gets no signals`);
   }
+  const distances: Record<string, StopDistance> = Object.fromEntries(watched.map((s) => [s, stopDistance(bars[s])]));
+  const signals = Object.keys(bars).length ? computeSignals(bars, UNIVERSE) : null;
+  const screened = signals ? screen(signals.tickers, prices, heldSymbols) : null;
+  const newsSymbols = screened ? screened.shortlist.map((e) => e.symbol) : [...new Set([...heldSymbols, "SPY", "QQQ"])];
   let news: NewsItem[] | null = null;
   try {
-    news = await broker.getNews([...UNIVERSE], new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
+    news = await broker.getNews(newsSymbols, new Date(d.now().getTime() - NEWS_HOURS * 3600_000), NEWS_MAX_ITEMS);
     log.info(`${news.length} headline(s) in the last ${NEWS_HOURS}h`);
   } catch (e) {
     log.warn(`could not fetch news (${errMsg(e)}); the brain decides without headlines`);
@@ -154,8 +161,6 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   } catch (e) {
     log.warn(`could not compute the benchmark (${errMsg(e)}); the brain decides without it`);
   }
-  const distances: Record<string, StopDistance> = Object.fromEntries(UNIVERSE.map((s) => [s, stopDistance(bars[s])]));
-  const signals = Object.keys(bars).length ? computeSignals(bars, UNIVERSE) : null;
   let scorecard: Scorecard | null = null;
   try {
     scorecard = buildScorecard(paths.historyDir, prices, BENCHMARK);
@@ -169,7 +174,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   // Stays set while the brain keeps failing, so a long outage is called out instead of drowning in routine alerts.
   let brainDownSince: string | undefined = baton?.brainDownSince ?? runId;
   try {
-    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark, signals, scorecard }));
+    decision = await brain.decide(buildPrompt({ slot, now: d.now(), baton, batonNote, alerts, account, positions, recentOrders, clock, prices, distances, stopPlans, news, benchmark, signals, screened, scorecard }));
     log.info(`brain proposed ${decision.orders.length} order(s): ${JSON.stringify(decision.orders)}`);
     brainDownSince = undefined;
   } catch (e) {
@@ -284,7 +289,7 @@ export async function runOnce(slot: Slot, force: boolean, d: RunDeps): Promise<R
   }
   const held = positions.map((p) => `${p.qty} ${p.symbol}`);
   if (unresolved) await alert(["Some order outcomes are UNKNOWN: the lock is kept so the next run reconciles them with Alpaca."]);
-  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK] }, alerts, unresolved, stops, brainDownSince);
+  return finish(slot, d, decision, submitted, rejected, { account: after, positions: held, benchmark, benchmarkPrice: prices[BENCHMARK] }, alerts, unresolved, stops, brainDownSince, screened?.shortlist.map((e) => e.symbol));
 }
 
 async function settleAfterError(broker: Broker, id: string, e: unknown, log: Logger): Promise<string> {
@@ -311,6 +316,7 @@ async function finish(
   keepLock = false,
   stops: BatonStop[] = [],
   brainDownSince?: string,
+  shortlist?: string[],
 ): Promise<RunResult> {
   const sent = submitted.filter((s) => s.outcome.startsWith("submitted")).length;
   const baton: Baton = {
@@ -329,6 +335,7 @@ async function finish(
     alerts,
     ...(snap?.benchmarkPrice ? { benchmarkPrice: snap.benchmarkPrice } : {}),
     ...(brainDownSince ? { brainDownSince } : {}),
+    ...(shortlist ? { shortlist } : {}),
     account: snap
       ? { equity: snap.account.equity, cash: snap.account.cash, dayPnl: dayPnl(snap.account), positions: snap.positions }
       : { equity: 0, cash: 0, dayPnl: 0, positions: ["unknown: broker unavailable"] },
@@ -339,7 +346,7 @@ async function finish(
   d.log.info(`baton written: ${baton.summary}`);
 
   // Step 8: report, then release.
-  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, next: nextSlot(slot) });
+  const report = formatReport({ slot, submitted, rejected, stops, reasoning: decision.reasoning, account: snap?.account ?? null, benchmark: snap?.benchmark ?? null, shortlist, next: nextSlot(slot) });
   if (!(await d.notifier.send(report))) d.log.warn("end-of-run report could not be delivered to Telegram");
   if (keepLock) d.log.warn("lock kept on purpose: the next run will reconcile the UNKNOWN orders");
   else releaseLock(d.paths.lock);

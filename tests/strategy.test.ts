@@ -99,11 +99,17 @@ describe("scorecard of the brain's own decisions", () => {
 
   test("the prompt carries the objective, the universe table and the scorecard", async () => {
     let prompt = "";
-    const t = setup({ seed: { bars: { SPY: Array.from({ length: 30 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, high: 500, low: 500, close: 500 })) } } });
+    const flat = (n: number) => Array.from({ length: n }, (_, i) => ({ date: `d${String(i).padStart(4, "0")}`, high: 500, low: 500, close: 500 }));
+    const t = setup({ seed: { bars: { SPY: flat(260), QQQ: flat(260) } } });
     const brain = { decide: async (p: string) => ((prompt = p), { orders: [], reasoning: "Hold.", planNext: "Check." }) };
     await runOnce(makeSlot("2026-09-24", "15:40"), false, t.deps({ brain }));
     expect(prompt).toContain("You are an active trader. Your goal is to beat SPY");
     expect(prompt).toContain("## universeTable");
+    expect(prompt).toContain("symbol sector momentumRank trend");
+    const state = JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.indexOf("\n\n## universeTable")));
+    expect(state).not.toHaveProperty("latestPrices");
+    expect(state).not.toHaveProperty("signals");
+    expect(state).toHaveProperty("marketRegime");
     expect(prompt).toContain('"yourPastDecisions": "none scored yet"');
     expect(prompt).toContain("invalidation");
   });

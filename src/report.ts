@@ -10,6 +10,8 @@ export interface RunOutcome {
   reasoning: string;
   account: Account | null;
   benchmark?: Benchmark | null;
+  /** Symbols the brain was shown in full this run; absent when there was no screen. */
+  shortlist?: string[];
   next: Slot;
 }
 
@@ -41,6 +43,7 @@ export function formatReport(o: RunOutcome): string {
     for (const s of o.stops) lines.push(`• ${s.symbol} ${s.qty} at ${usd(s.stopPrice)}: ${s.outcome}`);
   }
   lines.push(`Rationale: ${firstSentences(o.reasoning, 2)}`);
+  if (o.shortlist?.length) lines.push(`Shortlist: ${o.shortlist.join(", ")}`);
   if (o.account) {
     const pnl = dayPnl(o.account);
     const pnlPct = o.account.lastEquity ? (pnl / o.account.lastEquity) * 100 : 0;
