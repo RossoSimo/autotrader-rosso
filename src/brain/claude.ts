@@ -26,7 +26,7 @@ export class ClaudeBrain implements Brain {
       proc.exited,
     ]);
     clearTimeout(timer);
-    if (code !== 0) throw new Error(`claude exited with code ${code}: ${(err || out).slice(0, 300)}`);
+    if (code !== 0) throw new Error(`claude exited with code ${code}: ${failureReason(out, err)}`);
     let envelope: any;
     try {
       envelope = JSON.parse(out);
@@ -37,6 +37,26 @@ export class ClaudeBrain implements Brain {
     const payload = envelope.structured_output ?? safeJson(envelope.result);
     return parseDecision(payload);
   }
+}
+
+const LOGGED_OUT = /log ?in|logged out|not authenticated|authenticat|api key|credential|oauth|unauthori[sz]ed|\b401\b/i;
+
+/**
+ * Why claude failed, in words a person can act on. On a failure the CLI still prints its JSON
+ * envelope, whose `result` holds the real message; the usage counters around it only bury it.
+ */
+export function failureReason(stdout: string, stderr: string): string {
+  let message = "";
+  try {
+    const envelope = JSON.parse(stdout);
+    if (envelope && typeof envelope === "object") {
+      message = [envelope.result, envelope.error, envelope.subtype].find((x) => typeof x === "string" && x.trim()) ?? "";
+    }
+  } catch {}
+  message = (message || stderr || stdout).trim().replace(/\s+/g, " ").slice(0, 500) || "no output";
+  return LOGGED_OUT.test(message)
+    ? `Claude Code looks logged out on the server (${message}). Log in again with \`claude\` then /login, as the user the bot runs as.`
+    : message;
 }
 
 function safeJson(s: unknown): unknown {

@@ -162,6 +162,8 @@ export interface Baton {
   alerts: string[];
   /** The benchmark's latest price at this run. */
   benchmarkPrice?: number;
+  /** Set while the brain fails run after run: the id of the first failing run. */
+  brainDownSince?: string;
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
 }
 
