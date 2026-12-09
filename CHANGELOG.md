@@ -1,10 +1,28 @@
 # Changelog
 
 All notable changes to this project are documented here.
-Entries are written when a release is cut (see [AGENTS.md](AGENTS.md#releases)), not with every PR.
+Every pull request that changes what the bot does adds its entry under `[Unreleased]`; a release turns that section into a version (see [AGENTS.md](AGENTS.md#releases)).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Added
+
+- A wider universe: 69 liquid US tickers (the original 9, about 45 large caps and the 11 sector ETFs), each tagged with a sector.
+- A screen in code: the brain sees one compact line for every ticker, and full signals, price, stop distance and news for a shortlist of the top 15 by score plus everything held. It may still buy any ticker in the universe.
+- A cap of 35% of the account per sector, so several positions in one sector can't add up to one oversized bet.
+- The Telegram report and the baton name the shortlist.
+- The dashboard shows each position's sector, the sector cap, and the whole universe in a collapsible list.
+
+### Changed
+
+- At most 8 positions (was 5), 15% of the account each (was 20%), and 10 orders a day (was 6).
+- A buy over the ticker or sector cap is trimmed to fit instead of rejected. A sell earlier in the same run frees room for later buys.
+- News covers the held and shortlisted tickers, up to 30 headlines (was 20 on the whole universe).
+
+### Fixed
+
+- A held ticker that is no longer in the universe can still be sold, and keeps a stop sized from its own volatility.
 
 ## [0.2.0] - 2026-12-05
 

@@ -15,6 +15,10 @@ Release (only after the owner agrees) when a change alters **what the bot does o
 
 Do **not** release for bug fixes, refactors, docs, tests, CI or dependency bumps. Those ship with the next big release. If you think a change qualifies, suggest a release to the owner; never cut one on your own.
 
+### The changelog
+
+Every pull request that changes what the bot does, how it trades, the dashboard or the deployment adds its entry to `CHANGELOG.md` under `## [Unreleased]`, in the same pull request, grouped under `### Added`, `### Changed`, `### Fixed`, `### Removed`. Write it for a reader, not commit by commit. Pure refactors, tests, CI and dependency bumps need no entry.
+
 ### Version numbers
 
 Semantic versioning, still in `0.x`:
@@ -27,7 +31,7 @@ Semantic versioning, still in `0.x`:
 
 1. Make sure everything for the release is merged into `main` and CI is green.
 2. On a branch from `main`, in one PR titled `Release vX.Y.Z`:
-   - In `CHANGELOG.md`, add a `## [X.Y.Z] - YYYY-MM-DD` section above the previous one. Write it from the PRs merged since the last tag (`git log vPREV..origin/main --merges --oneline`), grouped under `### Added`, `### Changed`, `### Fixed`, `### Removed`. Describe changes for a reader, not commit by commit.
+   - In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a one-line summary under it, and put a new empty `## [Unreleased]` above it. Check the section against the PRs merged since the last tag (`git log vPREV..origin/main --merges --oneline`) and add anything missing.
    - Update the compare links at the bottom of `CHANGELOG.md`:
      `[Unreleased]: .../compare/vX.Y.Z...HEAD` and `[X.Y.Z]: .../releases/tag/vX.Y.Z`.
    - Set `"version"` in `package.json` to `X.Y.Z`.
