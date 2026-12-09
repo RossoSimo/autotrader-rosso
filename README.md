@@ -93,7 +93,7 @@ Add `--fake` to any command to use the fake broker and brain. Fake runs keep the
 
 ## Deployment
 
-The bot runs in Docker on a home server: every push to `main` is tested on GitHub, then a self-hosted runner rebuilds the image and restarts the containers. The dashboard is published through a Cloudflare Tunnel. See [DEPLOY.md](DEPLOY.md).
+The bot runs in Docker on a home server: each released version (a `vX.Y.Z` tag) is tested on GitHub, then a self-hosted runner rebuilds the image and restarts the containers. Merging to `main` deploys nothing until the next release. The dashboard is published through a Cloudflare Tunnel. See [DEPLOY.md](DEPLOY.md).
 
 ## Development
 

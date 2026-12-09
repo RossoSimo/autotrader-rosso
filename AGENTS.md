@@ -2,7 +2,7 @@
 
 ## Releases
 
-This project is a self-hosted bot, not a library: every merge to `main` deploys automatically, so a release is a **milestone marker**, not a way to ship code. Releases are made **only for big changes**, and only when the owner asks for one.
+This project is a self-hosted bot, not a library. Only released versions are deployed: pushing a tag `vX.Y.Z` that is on `main` deploys it to the server, and merging to `main` deploys nothing. So a release is how code reaches the bot. Releases are made **only for big changes**, or when the owner wants something on the server, and only when the owner asks for one.
 
 ### When to release
 
@@ -13,7 +13,7 @@ Release (only after the owner agrees) when a change alters **what the bot does o
 - a new major feature (a new dashboard section, a new notification channel)
 - a breaking change in deployment (new required secret, new server setup step)
 
-Do **not** release for bug fixes, refactors, docs, tests, CI or dependency bumps. Those ship with the next big release. If you think a change qualifies, suggest a release to the owner; never cut one on your own.
+Do **not** suggest a release for refactors, docs, tests, CI or dependency bumps on their own. Those ship with the next release. A bug fix the running bot needs now is a `0.x.PATCH` release, if the owner asks for one. If you think a change qualifies, suggest a release to the owner; never cut one on your own.
 
 ### The changelog
 
@@ -35,7 +35,7 @@ Semantic versioning, still in `0.x`:
    - Update the compare links at the bottom of `CHANGELOG.md`:
      `[Unreleased]: .../compare/vX.Y.Z...HEAD` and `[X.Y.Z]: .../releases/tag/vX.Y.Z`.
    - Set `"version"` in `package.json` to `X.Y.Z`.
-3. After the owner merges that PR, tag the merge commit and publish the release, using that version's CHANGELOG section as the notes:
+3. After the owner merges that PR, tag the merge commit and publish the release, using that version's CHANGELOG section as the notes. Pushing the tag deploys that version to the server:
    ```sh
    git fetch origin
    git tag -a vX.Y.Z <merge-commit-sha> -m "vX.Y.Z: <one-line summary>"

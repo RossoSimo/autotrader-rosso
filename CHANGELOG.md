@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Every pull request that changes what the bot does adds its entry under `[Unreleased]`; a release turns that section into a version (see [AGENTS.md](AGENTS.md#releases)).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Deployment: only released versions reach the server. Pushing a `vX.Y.Z` tag on `main` deploys it, and merging to `main` no longer does. To redeploy or roll back, run the Deploy workflow by hand on a tag.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added
@@ -63,6 +69,7 @@ The first tagged release.
 - Exclusive takeover of a dead run's lock.
 - Type checking and coverage in CI, Dependabot, and project docs: README, license, security policy, templates.
 
-[Unreleased]: https://github.com/RossoSimo/autotrader-rosso/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/RossoSimo/autotrader-rosso/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/RossoSimo/autotrader-rosso/releases/tag/v0.3.0
 [0.2.0]: https://github.com/RossoSimo/autotrader-rosso/releases/tag/v0.2.0
 [0.1.0]: https://github.com/RossoSimo/autotrader-rosso/releases/tag/v0.1.0

@@ -1,8 +1,11 @@
 name: Deploy
 
+# Only released versions reach the server: pushing a tag vX.Y.Z deploys it. Merging to main
+# deploys nothing. To redeploy or roll back, run this workflow by hand and pick a tag under
+# "Use workflow from"; a branch is refused.
 on:
   push:
-    branches: [main]
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -19,12 +22,22 @@ jobs:
 
   deploy:
     needs: ci
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, linux, autotrader]
     environment: production
     env:
       AUTOTRADER_DATA: /opt/autotrader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # A tag is a release only if main contains it: never deploy a tag pushed on a side branch.
+      - name: Check the tag is a release on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          echo "deploying $GITHUB_REF_NAME ($GITHUB_SHA)"
 
       - name: Check the server's data folder
         run: |
