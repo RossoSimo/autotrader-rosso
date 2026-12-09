@@ -164,6 +164,8 @@ export interface Baton {
   benchmarkPrice?: number;
   /** Set while the brain fails run after run: the id of the first failing run. */
   brainDownSince?: string;
+  /** The symbols the brain was shown in full this run. Missing when there was no screen. */
+  shortlist?: string[];
   account: { equity: number; cash: number; dayPnl: number; positions: string[] };
 }
 

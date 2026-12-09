@@ -214,3 +214,8 @@ td .sub { display: block; font-size: var(--fs-small); color: var(--muted); }
 
 /* an empty message spans the block it stands in, never one squeezed column */
 .rows .empty, .grid > .empty, li > .empty { grid-column: 1 / -1; width: 100%; }
+
+details.universe { margin-top: 12px; color: var(--muted); font-size: var(--fs-small); }
+details.universe summary { cursor: pointer; }
+details.universe ul { margin: 8px 0 0; padding-left: 18px; }
+details.universe li { margin: 2px 0; }

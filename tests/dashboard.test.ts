@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { UNIVERSE_TABLE } from "../src/config";
 import { runOnce } from "../src/run";
 import { buildState } from "../src/dashboard/state";
 import { serveDashboard } from "../src/dashboard/server";
@@ -47,6 +48,18 @@ describe("dashboard state", () => {
     const s = await buildState(t.paths, down, new Date("2026-09-24T13:00:00Z"), { fake: false, redact: (x) => x.replace("KEY123", "***") });
     expect(s.broker).toEqual({ ok: false, error: "network error with ***" });
     expect(s.day.slots).toHaveLength(4);
+  });
+
+  test("rules carry the sector cap and the whole universe by sector; positions carry their sector", async () => {
+    const t = setup({ seed: { cash: 90_000, positions: { TSLA: { qty: 10, avgEntryPrice: 300 }, ZZZZ: { qty: 1, avgEntryPrice: 10 } }, prices: { TSLA: 250, ZZZZ: 10, SPY: 500 } } });
+    const s = await buildState(t.paths, t.broker, new Date("2026-09-24T13:00:00Z"), opts);
+    expect(s.rules.maxSectorWeight).toBe(0.35);
+    expect(s.rules.sectors.flatMap((x) => x.symbols)).toHaveLength(69);
+    expect(s.rules.sectors.flatMap((x) => x.symbols)).toEqual(UNIVERSE_TABLE.map((e) => e.symbol));
+    if (!s.broker.ok) throw new Error("broker should be ok");
+    expect(s.broker.positions.length).toBe(2);
+    expect(s.broker.positions.every((p) => typeof p.sector === "string" && p.sector.length > 0)).toBe(true);
+    expect(s.broker.positions.find((p) => p.symbol === "ZZZZ")?.sector).toBe("other");
   });
 
   test("a corrupt history file is skipped", async () => {
