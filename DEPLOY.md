@@ -1,11 +1,11 @@
 # Deploying to the home server
 
 Two containers run from one image: `scheduler` (the bot) and `dashboard` (public, through a Cloudflare Tunnel).
-A push to `main` runs the tests on GitHub, then a self-hosted runner on the server rebuilds the image and restarts both containers.
+Only released versions are deployed. Pushing a tag `vX.Y.Z` (a release, see [AGENTS.md](AGENTS.md#releases)) runs the tests on GitHub, then a self-hosted runner on the server rebuilds the image from that tag and restarts both containers. Merging to `main` deploys nothing.
 Pull requests are tested on GitHub's machines only. They never run on the server.
 
 ```
-push to main ──► CI (GitHub: bun test + docker build) ──► deploy (runner on server: compose build + up)
+tag vX.Y.Z ──► CI (GitHub: bun test + docker build) ──► deploy (runner on server: compose build + up)
 ```
 
 ## One-time server setup
@@ -101,7 +101,8 @@ Only **one** scheduler may run against the paper account. Stop `bun run schedule
 
 | What | Command (on the server) |
 | --- | --- |
-| Deploy | merge/push to `main`, or **Actions → Deploy → Run workflow** |
+| Deploy | push a tag `vX.Y.Z` that is on `main` (publishing a release does it) |
+| Redeploy or roll back | **Actions → Deploy → Run workflow**, and pick the tag under *Use workflow from* (a branch is refused) |
 | Bot status | `docker compose -p autotrader exec scheduler bun src/cli.ts status` |
 | Scheduler log | `docker compose -p autotrader logs -f scheduler` or `/opt/autotrader/logs/` |
 | Run a slot now | `docker compose -p autotrader exec scheduler bun src/cli.ts once --slot 15:40` |

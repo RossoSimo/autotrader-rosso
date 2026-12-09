@@ -1,6 +1,6 @@
 {
   "name": "autotrader-rosso",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Experimental AI-driven paper-trading bot: Claude decides, hard-coded risk rules dispose, Alpaca paper account executes.",
   "private": true,
   "license": "MIT",
